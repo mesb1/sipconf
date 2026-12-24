@@ -1,0 +1,287 @@
+package main
+
+import (
+	"crypto/rand"
+	"encoding/binary"
+	"errors"
+	"fmt"
+	"log"
+	"net"
+	"strconv"
+	"strings"
+	"sync"
+	"time"
+)
+
+const (
+	frame    = 320       // 20 мс при 16 кГц (внутренняя частота микшера)
+	payload  = 160       // байт в RTP-пакете для всех кодеков
+	maxQueue = frame * 8 // не копим больше 160 мс задержки
+)
+
+type Call struct {
+	id, room, tag, cseq string
+	ok                  []byte // последний 200 OK
+	acked, latched      bool
+	rtp                 *net.UDPConn
+	remote              *net.UDPAddr
+	pt                  byte // 0 = PCMU, 8 = PCMA, 9 = G.722
+	queue               []int16
+	enc, dec            *g722
+	prev                int16        // для интерполяции G.711
+	public              *net.UDPAddr // внешний адрес RTP-сокета (STUN)
+	dlg                 dialog       // для отправки BYE
+	peer                string       // Call-ID второй стороны
+	user                string       // чей это вызов
+	ack                 []byte       // наш ACK на исходящий INVITE
+	modem               *modem       // сеанс SMS вместо конференции
+	seq                 uint16
+	ts, ssrc            uint32
+	last                time.Time // последний полученный RTP
+}
+
+type Server struct {
+	users   map[string]binding
+	pending map[string]chan *Message // ответы на наши запросы, по branch
+	ringing map[string]chan struct{} // входящие вызовы в ожидании ответа
+	seen    map[string][]byte        // ответы на MESSAGE для повторов
+	outbox  map[string][]sms         // очередь SMS по получателям
+	public  *net.UDPAddr             // внешний SIP-адрес (STUN)
+	conn    *net.UDPConn
+	mu      sync.Mutex
+	calls   map[string]*Call
+}
+
+// remove закрывает вызов; вторая сторона получает BYE.
+func (s *Server) remove(id string) bool {
+	s.mu.Lock()
+	c := s.calls[id]
+	if c == nil {
+		s.mu.Unlock()
+		return false
+	}
+	delete(s.calls, id)
+	c.rtp.Close()
+	s.mu.Unlock()
+	log.Printf("[%s] участник вышел", c.label())
+	if c.peer != "" {
+		s.hangup(c.peer)
+	}
+	return true
+}
+
+// hangup завершает вызов по инициативе сервера.
+func (s *Server) hangup(id string) {
+	s.mu.Lock()
+	c := s.calls[id]
+	s.mu.Unlock()
+	if c != nil {
+		go s.bye(c.dlg)
+		s.remove(id)
+	}
+}
+
+func (c *Call) label() string {
+	if strings.HasPrefix(c.room, "\x00") {
+		return "вызов"
+	}
+	return "комната " + c.room
+}
+
+func randomUint32() uint32 {
+	var b [4]byte
+	rand.Read(b[:])
+	return binary.BigEndian.Uint32(b[:])
+}
+
+// listenRTP берёт свободный чётный порт из диапазона.
+func listenRTP() (*net.UDPConn, error) {
+	for p := *rtpMin + *rtpMin%2; p <= *rtpMax; p += 2 {
+		if c, err := net.ListenUDP("udp4", &net.UDPAddr{Port: p}); err == nil {
+			return c, nil
+		}
+	}
+	return nil, errors.New("нет свободных RTP-портов")
+}
+
+// decodeByte добавляет в очередь два отсчёта 16 кГц.
+func (c *Call) decodeByte(b byte) {
+	if c.pt == 9 {
+		x, y := c.dec.decode(b)
+		c.queue = append(c.queue, x, y)
+		return
+	}
+	v := decode(c.pt, b) // G.711: 8 -> 16 кГц
+	c.queue = append(c.queue, int16((int(c.prev)+int(v))/2), v)
+	c.prev = v
+}
+
+// codecs: разрешённые payload types в порядке предпочтения.
+func codecs(wide bool) (list []byte) {
+	if wide && *useG722 {
+		list = append(list, 9)
+	}
+	if *usePCMU {
+		list = append(list, 0)
+	}
+	if *usePCMA {
+		list = append(list, 8)
+	}
+	return
+}
+
+func parseSDP(sdp string, wide bool) (*net.UDPAddr, byte, bool) {
+	addr := &net.UDPAddr{}
+	pt, found, inAudio, seenMedia := byte(0), false, false, false
+	for _, l := range strings.Split(sdp, "\n") {
+		f := strings.Fields(strings.TrimSpace(l))
+		if len(f) == 0 {
+			continue
+		}
+		switch {
+		case strings.HasPrefix(f[0], "m="):
+			seenMedia = true
+			inAudio = f[0] == "m=audio" && !found && len(f) > 3 && f[2] == "RTP/AVP"
+			if !inAudio {
+				continue
+			}
+			addr.Port, _ = strconv.Atoi(f[1])
+			for _, x := range f[3:] {
+				if x == "9" && *useG722 && wide { // предпочитаем широкую полосу
+					pt, found = 9, true
+					break
+				}
+				if (x == "0" && *usePCMU || x == "8" && *usePCMA) && !found {
+					n, _ := strconv.Atoi(x)
+					pt, found = byte(n), true
+				}
+			}
+		case f[0] == "c=IN" && len(f) == 3 && (!seenMedia || inAudio):
+			addr.IP = net.ParseIP(f[2])
+		}
+	}
+	return addr, pt, found && addr.Port > 0
+}
+
+func buildSDP(ip string, port int, pts ...byte) string {
+	names := map[byte]string{0: "PCMU", 8: "PCMA", 9: "G722"}
+	list, maps := "", ""
+	for _, pt := range pts {
+		list += fmt.Sprintf(" %d", pt)
+		maps += fmt.Sprintf("a=rtpmap:%d %s/8000\r\n", pt, names[pt])
+	}
+	return fmt.Sprintf("v=0\r\no=sipconf 1 1 IN IP4 %s\r\ns=sipconf\r\nc=IN IP4 %s\r\nt=0 0\r\n"+
+		"m=audio %d RTP/AVP%s\r\n%sa=ptime:20\r\na=sendrecv\r\n", ip, ip, port, list, maps)
+}
+
+func (s *Server) receive(c *Call) {
+	buf := make([]byte, 2048)
+	for {
+		n, src, err := c.rtp.ReadFromUDP(buf)
+		if errors.Is(err, net.ErrClosed) {
+			return
+		}
+		if err != nil || n < 12 || buf[0]>>6 != 2 {
+			continue
+		}
+		start := 12 + int(buf[0]&0x0f)*4
+		if buf[0]&0x10 != 0 { // расширение заголовка
+			if n < start+4 {
+				continue
+			}
+			start += 4 + int(binary.BigEndian.Uint16(buf[start+2:]))*4
+		}
+		end := n
+		if buf[0]&0x20 != 0 { // padding
+			end -= int(buf[n-1])
+		}
+		if start >= end {
+			continue
+		}
+		s.mu.Lock()
+		// Симметричный RTP: шлём туда, откуда реально пришёл поток (помогает при NAT).
+		if !c.latched {
+			c.remote, c.latched = src, true
+		}
+		if src.IP.Equal(c.remote.IP) && src.Port == c.remote.Port {
+			c.last = time.Now()
+			if pt := buf[1] & 0x7f; pt == c.pt { // DTMF и прочее пропускаем
+				for _, b := range buf[start:end] {
+					if c.modem != nil {
+						c.modem.receive(decode(pt, b))
+					} else {
+						c.decodeByte(b)
+					}
+				}
+				if over := len(c.queue) - maxQueue; over > 0 {
+					c.queue = c.queue[over:]
+				}
+			}
+		}
+		s.mu.Unlock()
+	}
+}
+
+// mix каждые 20 мс отдаёт участнику сумму голосов комнаты без его собственного.
+func (s *Server) mix() {
+	next := time.Now()
+	for {
+		next = next.Add(20 * time.Millisecond)
+		time.Sleep(time.Until(next))
+
+		var stale []string
+		s.mu.Lock()
+		sums := map[string]*[frame]int32{}
+		own := map[*Call][]int16{}
+		for id, c := range s.calls {
+			if time.Since(c.last) > 5*time.Minute {
+				stale = append(stale, id)
+			}
+			if sums[c.room] == nil {
+				sums[c.room] = new([frame]int32)
+			}
+			n := min(frame, len(c.queue))
+			own[c] = c.queue[:n]
+			c.queue = c.queue[n:]
+			for i, v := range own[c] {
+				sums[c.room][i] += int32(v)
+			}
+		}
+		for c, mine := range own {
+			if c.remote == nil {
+				continue
+			}
+			pkt := make([]byte, 12+payload)
+			pkt[0], pkt[1] = 0x80, c.pt
+			binary.BigEndian.PutUint16(pkt[2:], c.seq)
+			binary.BigEndian.PutUint32(pkt[4:], c.ts)
+			binary.BigEndian.PutUint32(pkt[8:], c.ssrc)
+			var pcm [frame]int16
+			for i := range pcm {
+				v := sums[c.room][i]
+				if i < len(mine) {
+					v -= int32(mine[i])
+				}
+				pcm[i] = int16(max(-32768, min(32767, v)))
+			}
+			for i := 0; c.modem != nil && i < payload; i++ {
+				pkt[12+i] = encode(c.pt, c.modem.next())
+			}
+			for i := 0; c.modem == nil && i < payload; i++ {
+				a, b := pcm[2*i], pcm[2*i+1]
+				if c.pt == 9 {
+					pkt[12+i] = c.enc.encode(a, b)
+				} else { // G.711: 16 -> 8 кГц
+					pkt[12+i] = encode(c.pt, int16((int(a)+int(b))/2))
+				}
+			}
+			c.seq++
+			c.ts += payload // у G.722 RTP-часы тоже 8000 Гц
+			c.rtp.WriteToUDP(pkt, c.remote)
+		}
+		s.mu.Unlock()
+		for _, id := range stale {
+			s.hangup(id)
+		}
+	}
+}
