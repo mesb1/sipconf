@@ -143,7 +143,7 @@ func (s *Server) register(m *Message, src *net.UDPAddr) {
 	}
 	ttl = min(ttl, 3600)
 	if reserved(user) {
-		log.Printf("отказ в регистрации: номер %q занят сервером (%s)", user, src)
+		log.Printf("registration rejected: number %q is reserved by the server (%s)", user, src)
 		s.reply(m, src, "403 Forbidden")
 		return
 	}
@@ -412,7 +412,7 @@ func (s *Server) invite(m *Message, src *net.UDPAddr) {
 		room, deny = checkPin(dialed, id+cseq+m.URI, src.IP)
 	}
 	if deny != "" {
-		log.Printf("отказ: неверный PIN или блокировка (%s)", src)
+		log.Printf("rejected: wrong PIN or blocked (%s)", src)
 		s.reply(m, src, deny)
 		return
 	}
@@ -434,7 +434,7 @@ func (s *Server) invite(m *Message, src *net.UDPAddr) {
 	}
 	c.user = from
 	s.answer(c, m, src, remote, pt)
-	log.Printf("[%s] вошёл %s (%s)", c.label(), from, src)
+	log.Printf("[%s] %s joined (%s)", c.label(), from, src)
 	if isSMS {
 		go s.smsReceive(c, from)
 	}
@@ -445,7 +445,7 @@ func (s *Server) connect(m *Message, src *net.UDPAddr, to, from string, remote *
 	id, tag := m.Get("call-id"), token()
 	room := "\x00" + id
 	s.conn.WriteToUDP(response(m, src, "180 Ringing", tag, nil, ""), src)
-	log.Printf("вызов %s -> %s", from, to)
+	log.Printf("call %s -> %s", from, to)
 	b, status := s.dial(to, from, room, nil, cancel)
 
 	s.mu.Lock()

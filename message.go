@@ -73,7 +73,7 @@ func (s *Server) message(m *Message, src *net.UDPAddr) {
 	go func() {
 		body := m.Body
 		status := s.send(from, to, ct, body)
-		log.Printf("сообщение %s -> %s: %s", from, to, status)
+		log.Printf("message %s -> %s: %s", from, to, status)
 		data := response(m, src, status, token(), nil, "")
 		s.mu.Lock()
 		s.seen[key] = data

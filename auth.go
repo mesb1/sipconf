@@ -47,7 +47,7 @@ func readAccounts(path string) (map[string]string, error) {
 		}
 		user, pass, ok := strings.Cut(line, ":")
 		if !ok || user == "" || pass == "" {
-			return nil, fmt.Errorf("%s, строка %d: нужно логин:пароль", path, i+1)
+			return nil, fmt.Errorf("%s, line %d: expected login:password", path, i+1)
 		}
 		out[user] = pass
 	}
@@ -59,7 +59,7 @@ func (s *Server) watchAccounts(path string) {
 	for range time.Tick(time.Minute) {
 		fresh, err := readAccounts(path)
 		if err != nil {
-			log.Printf("auth: %v (оставляю прежний список)", err)
+			log.Printf("auth: %v (keeping the previous list)", err)
 			continue
 		}
 		accountsMu.Lock()
@@ -73,7 +73,7 @@ func (s *Server) watchAccounts(path string) {
 		accounts = fresh
 		accountsMu.Unlock()
 		if changed {
-			log.Printf("auth: список обновлён, пользователей: %d", len(fresh))
+			log.Printf("auth: list reloaded, users: %d", len(fresh))
 		}
 		for _, user := range revoked {
 			s.revoke(user)
@@ -177,7 +177,7 @@ func (s *Server) authorize(m *Message, src *net.UDPAddr, user string) bool {
 			}
 			if f.key != p["response"] {
 				f.count, f.last, f.key = f.count+1, time.Now(), p["response"]
-				log.Printf("auth: неверный логин или пароль (%s)", src)
+				log.Printf("auth: wrong login or password (%s)", src)
 			}
 		}
 	}

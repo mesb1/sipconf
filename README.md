@@ -80,7 +80,7 @@ PIN передаётся открытым текстом и виден в спи
 - Длинный текст приходит несколькими отдельными SMS. Очередь хранится в памяти и теряется при перезапуске.
 - Protocol 2 не поддерживается.
 - Время в SMS берётся по поясу сервера. Если сервер живёт в UTC, задайте `-timezone Europe/Moscow` или `-timezone +03:00`.
-- Если получатель не найден, отправитель получает SMS с объяснением. Язык: `-sms-lang ru` (по умолчанию) или `en`.
+- Если получатель не найден, отправитель получает SMS с объяснением. Язык: `-sms-lang en` (по умолчанию) или `ru`.
 
 ## Настройка софтфона (MicroSIP, Linphone, Zoiper)
 - Домен/сервер: IP компьютера с sipconf
@@ -162,7 +162,7 @@ The PIN is sent in clear text and is visible in the process list on the server.
 | `-smsc` | 9000 | SMS centre number |
 | `-sms-users` | empty | logins that receive messages as SMS instead of SIP MESSAGE |
 | `-timezone` | server zone | SMS time zone, e.g. `Europe/Moscow` or `+03:00` |
-| `-sms-lang` | ru | language of the "not delivered" SMS: `ru` or `en` |
+| `-sms-lang` | en | language of the "not delivered" SMS: `en` or `ru` |
 
     ./sipconf -messages -sms -smsc 9000 -sms-users 201,202
 

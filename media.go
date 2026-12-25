@@ -65,7 +65,7 @@ func (s *Server) remove(id string) bool {
 	c.rtp.Close()
 	received, dropped := c.received, c.dropped
 	s.mu.Unlock()
-	log.Printf("[%s] %s вышел; RTP принято %d, отброшено %d", c.label(), c.user, received, dropped)
+	log.Printf("[%s] %s left; RTP received %d, dropped %d", c.label(), c.user, received, dropped)
 	if c.peer != "" {
 		s.hangup(c.peer)
 	}
@@ -85,9 +85,9 @@ func (s *Server) hangup(id string) {
 
 func (c *Call) label() string {
 	if strings.HasPrefix(c.room, "\x00") {
-		return "вызов"
+		return "call"
 	}
-	return "комната " + c.room
+	return "room " + c.room
 }
 
 func randomUint32() uint32 {
@@ -115,7 +115,7 @@ func listenRTP() (*net.UDPConn, error) {
 			return c, nil
 		}
 	}
-	return nil, errors.New("нет свободных RTP-портов")
+	return nil, errors.New("no free RTP ports")
 }
 
 // decodeByte добавляет в очередь два отсчёта 16 кГц.
@@ -219,7 +219,7 @@ func (s *Server) receive(c *Call) {
 		}
 		// Порт мог смениться (NAT, удержание): если прежний источник молчит, переходим на новый.
 		if src.Port != c.remote.Port && src.IP.Equal(c.remote.IP) && time.Since(c.last) > time.Second {
-			log.Printf("[%s] %s: RTP переехал с %s на %s", c.label(), c.user, c.remote, src)
+			log.Printf("[%s] %s: RTP source moved from %s to %s", c.label(), c.user, c.remote, src)
 			c.remote = src
 		}
 		c.received++

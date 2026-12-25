@@ -299,11 +299,11 @@ func (s *Server) deliver(to string) {
 		ok := s.deliverOne(to, msg)
 		tries++
 		if !ok && tries < 10 {
-			log.Printf("SMS для %s пока не доставлено (попытка %d)", to, tries)
+			log.Printf("SMS for %s not delivered yet (attempt %d)", to, tries)
 			time.Sleep(time.Minute)
 			continue
 		}
-		log.Printf("SMS для %s: доставлено=%v", to, ok)
+		log.Printf("SMS for %s: delivered=%v", to, ok)
 		tries = 0
 		s.mu.Lock()
 		s.outbox[to] = s.outbox[to][1:]

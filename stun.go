@@ -41,7 +41,7 @@ func stunQuery(c *net.UDPConn, server string) (*net.UDPAddr, error) {
 			}
 		}
 	}
-	return nil, errors.New("STUN: нет ответа от " + server)
+	return nil, errors.New("STUN: no response from " + server)
 }
 
 func stunParse(p, txid []byte) *net.UDPAddr {

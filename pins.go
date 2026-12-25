@@ -35,7 +35,7 @@ func loadPins(list string) error {
 		}
 		room, pin, ok := strings.Cut(item, ":")
 		if !ok || room == "" || pin == "" || strings.Contains(room, "*") {
-			return fmt.Errorf("неверный формат -pins (пара номер %q): нужно комната:PIN", room)
+			return fmt.Errorf("bad -pins format (entry for %q): expected room:PIN", room)
 		}
 		roomPins[room] = pin
 	}

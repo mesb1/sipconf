@@ -8,40 +8,40 @@ import (
 )
 
 var (
-	listen = flag.String("listen", ":5060", "адрес SIP (UDP)")
-	pubIP  = flag.String("ip", "", "IP, который сообщать клиентам (по умолчанию определяется сам)")
-	rtpMin = flag.Int("rtp-min", 10000, "начало диапазона RTP-портов")
-	rtpMax = flag.Int("rtp-max", 10200, "конец диапазона RTP-портов")
+	listen = flag.String("listen", ":5060", "SIP listen address (UDP)")
+	pubIP  = flag.String("ip", "", "IP address advertised to clients (auto-detected by default)")
+	rtpMin = flag.Int("rtp-min", 10000, "first port of the RTP range")
+	rtpMax = flag.Int("rtp-max", 10200, "last port of the RTP range")
 )
 
 var (
-	allowCalls = flag.Bool("calls", true, "звонки между зарегистрированными пользователями")
-	allowMsg   = flag.Bool("messages", false, "пересылка SIP MESSAGE между пользователями")
-	useSMS     = flag.Bool("sms", false, "SMS по ETSI ES 201 912 (protocol 1)")
-	authFile   = flag.String("auth", "", "файл логин:пароль; без него принимаются все")
-	roomList   = flag.String("rooms", "", "номера комнат, под которыми нельзя регистрироваться: 100,200")
-	smsc       = flag.String("smsc", "9000", "номер SMS-центра")
-	timezone   = flag.String("timezone", "", "часовой пояс для SMS: Europe/Moscow или +03:00 (по умолчанию пояс сервера)")
-	smsLang    = flag.String("sms-lang", "ru", "язык SMS об ошибке доставки: ru или en")
-	smsUsers   = flag.String("sms-users", "", "логины, получающие сообщения как SMS (через запятую)")
+	allowCalls = flag.Bool("calls", true, "calls between registered users")
+	allowMsg   = flag.Bool("messages", false, "relay SIP MESSAGE between users")
+	useSMS     = flag.Bool("sms", false, "SMS per ETSI ES 201 912 (protocol 1)")
+	authFile   = flag.String("auth", "", "login:password file; without it everyone is accepted")
+	roomList   = flag.String("rooms", "", "room numbers that cannot be registered: 100,200")
+	smsc       = flag.String("smsc", "9000", "SMS centre number")
+	timezone   = flag.String("timezone", "", "SMS time zone: Europe/Berlin or +03:00 (server zone by default)")
+	smsLang    = flag.String("sms-lang", "en", "language of the \"not delivered\" SMS: en or ru")
+	smsUsers   = flag.String("sms-users", "", "logins that receive messages as SMS (comma-separated)")
 )
 
 var (
-	stunSrv    = flag.String("stun", "", "STUN-сервер host:port для клиентов из интернета (по умолчанию выключено)")
-	useG722    = flag.Bool("g722", false, "разрешить G.722 (16 кГц)")
-	usePCMU    = flag.Bool("pcmu", true, "разрешить G.711 µ-law")
-	usePCMA    = flag.Bool("pcma", true, "разрешить G.711 A-law")
-	defaultPin = flag.String("pin", "", "общий PIN для комнат, не указанных в -pins")
-	pinList    = flag.String("pins", "", "PIN-коды комнат: 100:1234,200:5678")
+	stunSrv    = flag.String("stun", "", "STUN server host:port for internet clients (off by default)")
+	useG722    = flag.Bool("g722", false, "enable G.722 (16 kHz)")
+	usePCMU    = flag.Bool("pcmu", true, "enable G.711 µ-law")
+	usePCMA    = flag.Bool("pcma", true, "enable G.711 A-law")
+	defaultPin = flag.String("pin", "", "common PIN for rooms not listed in -pins")
+	pinList    = flag.String("pins", "", "room PINs: 100:1234,200:5678")
 )
 
 func main() {
 	flag.Parse()
 	if !*usePCMU && !*usePCMA && !*useG722 {
-		log.Fatal("выключены все кодеки")
+		log.Fatal("all codecs are disabled")
 	}
 	if *useSMS && !*usePCMU && !*usePCMA {
-		log.Fatal("для SMS нужен PCMU или PCMA")
+		log.Fatal("SMS requires PCMU or PCMA")
 	}
 	if err := loadTimezone(*timezone); err != nil {
 		log.Fatal(err)
@@ -63,18 +63,18 @@ func main() {
 		if s.public, err = stunQuery(conn, *stunSrv); err != nil {
 			log.Print(err)
 		} else {
-			log.Printf("внешний SIP-адрес: %s", s.public)
+			log.Printf("public SIP address: %s", s.public)
 		}
 	}
 	if *authFile != "" {
 		if accounts, err = readAccounts(*authFile); err != nil {
 			log.Fatal(err)
 		}
-		log.Printf("аутентификация включена, пользователей: %d", len(accounts))
+		log.Printf("authentication enabled, users: %d", len(accounts))
 		go s.watchAccounts(*authFile)
 	}
 	go s.mix()
-	log.Printf("SIP-сервер слушает UDP %s", conn.LocalAddr())
+	log.Printf("SIP server listening on UDP %s", conn.LocalAddr())
 
 	buf := make([]byte, 65535)
 	for {
