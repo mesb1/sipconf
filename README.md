@@ -1,3 +1,5 @@
+**Русский** (English version below)
+
 # sipconf: SIP-сервер конференций
 
 Без `-auth` принимаются любые логин и пароль. Все, кто набрал один и тот же номер, попадают в одну комнату.
@@ -77,10 +79,12 @@ PIN передаётся открытым текстом и виден в спи
 - Получателям из `-sms-users` можно писать и из софтфона (SIP MESSAGE), даже без `-messages`.
 - Длинный текст приходит несколькими отдельными SMS. Очередь хранится в памяти и теряется при перезапуске.
 - Protocol 2 не поддерживается.
+- Время в SMS берётся по поясу сервера. Если сервер живёт в UTC, задайте `-timezone Europe/Moscow` или `-timezone +03:00`.
+- Если получатель не найден, отправитель получает SMS с объяснением. Язык: `-sms-lang ru` (по умолчанию) или `en`.
 
 ## Настройка софтфона (MicroSIP, Linphone, Zoiper)
 - Домен/сервер: IP компьютера с sipconf
-- Логин и пароль: любые
+- Логин и пароль: любые (или из файла `-auth`)
 - Транспорт: UDP; SRTP, ICE и STUN выключить
 - Кодеки: PCMU, PCMA или G.722 (с флагом -g722)
 
@@ -95,3 +99,105 @@ PIN передаётся открытым текстом и виден в спи
 - Диапазон по умолчанию вмещает около 100 участников.
 - Без `-auth` любой может зарегистрироваться под чужим номером и получать его звонки и сообщения. Не открывайте сервер в интернет: используйте LAN или VPN.
 - Если сервер за NAT, укажите внешний адрес в -ip и пробросьте порты. Локальные клиенты тогда тоже получат внешний адрес.
+
+---
+
+# sipconf: SIP conference server
+
+Without `-auth` any login and password are accepted. Everyone who dials the same number joins the same room.
+
+## Build and run (Go 1.21+)
+    go build -o sipconf .        # Windows: go build -o sipconf.exe .
+    ./sipconf                    # SIP on UDP 5060
+    ./sipconf -ip 203.0.113.10 -rtp-min 20000 -rtp-max 20200
+
+Cross-compilation:
+
+    GOOS=windows GOARCH=amd64 go build -o sipconf.exe .
+    GOOS=linux   GOARCH=arm64 go build -o sipconf-arm64 .
+    GOOS=darwin  GOARCH=arm64 go build -o sipconf-mac .
+
+## STUN and G.722 (off by default)
+    ./sipconf -g722
+    ./sipconf -stun stun.l.google.com:19302
+
+- `-g722`: 16 kHz wideband audio. Rooms mix G.722 and G.711 together.
+- `-stun`: the server discovers its public address and gives it to clients with public IPs; local clients get the local one.
+  UDP 5060 and the RTP ports still need port forwarding. Symmetric NAT is not supported. `-ip` overrides STUN.
+
+## Authentication
+    ./sipconf -auth users.txt
+
+The file holds one `login:password` pair per line; lines starting with `#` are skipped.
+
+    # users.txt
+    201:long-password-1
+    202:long-password-2
+
+- Registration, calls and MESSAGE are checked (SIP digest). The softphone user name must match the auth login.
+- The file is reloaded every minute. Removed users and users with a changed password are unregistered and disconnected.
+- If the file cannot be read or has an error, the previous list stays. An empty file blocks everyone.
+- After 5 wrong passwords the IP is blocked for 5 minutes (this affects everyone behind the same NAT).
+- Protect the file: `chmod 600 users.txt`. Traffic is not encrypted.
+
+## Room PINs
+    ./sipconf -pins 100:1234,200:5678     # PIN for rooms 100 and 200 only
+    ./sipconf -pin 4321                   # common PIN for all rooms
+    ./sipconf -pin 4321 -pins 100:1234    # room 100 has its own PIN
+
+Dial `room*PIN`, for example `100*1234`. After 5 errors the IP is blocked for 5 minutes.
+The PIN is sent in clear text and is visible in the process list on the server.
+
+## Codecs
+`-pcmu` and `-pcma` are on by default, `-g722` is off. Example (G.722 and A-law only):
+
+    ./sipconf -g722 -pcmu=false
+
+## Calls, messages and SMS
+| Flag | Default | Purpose |
+|---|---|---|
+| `-calls` | true | calls between registered logins; disable with `-calls=false` |
+| `-messages` | false | SIP MESSAGE relay between users |
+| `-sms` | false | SMS per ETSI ES 201 912, protocol 1 |
+| `-smsc` | 9000 | SMS centre number |
+| `-sms-users` | empty | logins that receive messages as SMS instead of SIP MESSAGE |
+| `-timezone` | server zone | SMS time zone, e.g. `Europe/Moscow` or `+03:00` |
+| `-sms-lang` | ru | language of the "not delivered" SMS: `ru` or `en` |
+
+    ./sipconf -messages -sms -smsc 9000 -sms-users 201,202
+
+If the dialled number matches a registered login it is a private call, otherwise a conference.
+
+### Reserved rooms
+    ./sipconf -rooms 100,200
+
+Nobody can register under these numbers (`403 Forbidden`), so they always remain conferences.
+Numbers from `-pins` and the SMS centre number are reserved automatically.
+
+### SMS
+- Set the SMS centre number from `-smsc` on the phone or on the DECT base behind a VoIP gateway.
+- Use G.711 with silence suppression (VAD), echo cancellation and compression disabled on the gateway.
+- Incoming SMS: the server calls from the SMS centre number and the phone must answer it itself using FSK.
+- The SMS sender can only contain digits, so use numeric logins.
+- `-sms-users` recipients can also be messaged from a softphone (SIP MESSAGE), even without `-messages`.
+- Long texts arrive as several separate SMS. The queue is kept in memory and lost on restart.
+- If the recipient is not found, the sender gets an explanatory SMS.
+- Protocol 2 is not supported.
+
+## Softphone setup (MicroSIP, Linphone, Zoiper)
+- Domain/server: IP of the computer running sipconf
+- Login and password: any (or those from the `-auth` file)
+- Transport: UDP; disable SRTP, ICE and STUN
+- Codecs: PCMU, PCMA or G.722 (with `-g722`)
+
+Then dial a room number, for example 100.
+
+## Ports (Linux, ufw)
+    sudo ufw allow 5060/udp
+    sudo ufw allow 10000:10200/udp
+
+## Limitations
+- IPv4, UDP, G.711/G.722 audio only. No TCP/TLS, SRTP or video.
+- The default port range holds about 100 participants.
+- Without `-auth` anyone can register under someone else's number and receive their calls and messages. Do not expose the server to the internet: use a LAN or VPN.
+- Behind NAT, set the public address with `-ip` and forward the ports. Local clients will then get the public address too.

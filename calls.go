@@ -72,6 +72,18 @@ func (s *Server) handle(m *Message, src *net.UDPAddr) {
 		s.reply(m, src, "200 OK", allow)
 	case "INVITE":
 		s.invite(m, src)
+	case "UPDATE":
+		s.mu.Lock()
+		known := s.calls[id] != nil
+		s.mu.Unlock()
+		switch {
+		case !known:
+			s.reply(m, src, "481 Call/Transaction Does Not Exist")
+		case strings.TrimSpace(m.Body) != "":
+			s.reply(m, src, "488 Not Acceptable Here")
+		default:
+			s.reply(m, src, "200 OK")
+		}
 	case "MESSAGE":
 		s.message(m, src)
 	case "ACK":
@@ -360,6 +372,14 @@ func (s *Server) invite(m *Message, src *net.UDPAddr) {
 	}
 	if c != nil && c.cseq == cseq { // повтор того же INVITE
 		s.conn.WriteToUDP(c.ok, src)
+		return
+	}
+	if c != nil && strings.TrimSpace(m.Body) == "" { // обновление сессии без SDP
+		if *authFile != "" && !src.IP.Equal(c.dlg.addr.IP) {
+			s.reply(m, src, "403 Forbidden")
+			return
+		}
+		s.answer(c, m, src, &net.UDPAddr{}, c.pt)
 		return
 	}
 	isSMS := c == nil && *useSMS && dialed == *smsc || c != nil && c.modem != nil

@@ -33,6 +33,7 @@ type Call struct {
 	dlg                 dialog       // для отправки BYE
 	peer                string       // Call-ID второй стороны
 	user                string       // чей это вызов
+	received, dropped   int          // статистика RTP
 	ack                 []byte       // наш ACK на исходящий INVITE
 	modem               *modem       // сеанс SMS вместо конференции
 	seq                 uint16
@@ -62,8 +63,9 @@ func (s *Server) remove(id string) bool {
 	}
 	delete(s.calls, id)
 	c.rtp.Close()
+	received, dropped := c.received, c.dropped
 	s.mu.Unlock()
-	log.Printf("[%s] участник вышел", c.label())
+	log.Printf("[%s] %s вышел; RTP принято %d, отброшено %d", c.label(), c.user, received, dropped)
 	if c.peer != "" {
 		s.hangup(c.peer)
 	}
@@ -94,10 +96,22 @@ func randomUint32() uint32 {
 	return binary.BigEndian.Uint32(b[:])
 }
 
-// listenRTP берёт свободный чётный порт из диапазона.
+var (
+	portMu   sync.Mutex
+	nextPort int
+)
+
+// listenRTP берёт свободный чётный порт по кругу: только что освобождённый
+// не выдаётся сразу, чтобы в новый вызов не попали чужие запоздалые пакеты.
 func listenRTP() (*net.UDPConn, error) {
-	for p := *rtpMin + *rtpMin%2; p <= *rtpMax; p += 2 {
+	portMu.Lock()
+	defer portMu.Unlock()
+	first := *rtpMin + *rtpMin%2
+	count := (*rtpMax-first)/2 + 1
+	for i := 0; i < count; i++ {
+		p := first + 2*((nextPort+i)%count)
 		if c, err := net.ListenUDP("udp4", &net.UDPAddr{Port: p}); err == nil {
+			nextPort = (nextPort + i + 1) % count
 			return c, nil
 		}
 	}
@@ -203,7 +217,15 @@ func (s *Server) receive(c *Call) {
 		if !c.latched {
 			c.remote, c.latched = src, true
 		}
-		if src.IP.Equal(c.remote.IP) && src.Port == c.remote.Port {
+		// Порт мог смениться (NAT, удержание): если прежний источник молчит, переходим на новый.
+		if src.Port != c.remote.Port && src.IP.Equal(c.remote.IP) && time.Since(c.last) > time.Second {
+			log.Printf("[%s] %s: RTP переехал с %s на %s", c.label(), c.user, c.remote, src)
+			c.remote = src
+		}
+		c.received++
+		if !src.IP.Equal(c.remote.IP) || src.Port != c.remote.Port {
+			c.dropped++
+		} else {
 			c.last = time.Now()
 			if pt := buf[1] & 0x7f; pt == c.pt { // DTMF и прочее пропускаем
 				for _, b := range buf[start:end] {

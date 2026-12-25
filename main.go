@@ -21,6 +21,8 @@ var (
 	authFile   = flag.String("auth", "", "файл логин:пароль; без него принимаются все")
 	roomList   = flag.String("rooms", "", "номера комнат, под которыми нельзя регистрироваться: 100,200")
 	smsc       = flag.String("smsc", "9000", "номер SMS-центра")
+	timezone   = flag.String("timezone", "", "часовой пояс для SMS: Europe/Moscow или +03:00 (по умолчанию пояс сервера)")
+	smsLang    = flag.String("sms-lang", "ru", "язык SMS об ошибке доставки: ru или en")
 	smsUsers   = flag.String("sms-users", "", "логины, получающие сообщения как SMS (через запятую)")
 )
 
@@ -40,6 +42,9 @@ func main() {
 	}
 	if *useSMS && !*usePCMU && !*usePCMA {
 		log.Fatal("для SMS нужен PCMU или PCMA")
+	}
+	if err := loadTimezone(*timezone); err != nil {
+		log.Fatal(err)
 	}
 	if err := loadPins(*pinList); err != nil {
 		log.Fatal(err)

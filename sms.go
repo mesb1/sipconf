@@ -7,6 +7,7 @@ import (
 	"slices"
 	"strings"
 	"time"
+	_ "time/tzdata" // пояса доступны и без системной базы
 	"unicode/utf16"
 )
 
@@ -20,6 +21,32 @@ const (
 )
 
 type sms struct{ from, text string }
+
+var location = time.Local
+
+func loadTimezone(name string) (err error) {
+	if name == "" {
+		return nil
+	}
+	if t, e := time.Parse("-07:00", name); e == nil {
+		_, offset := t.Zone()
+		location = time.FixedZone(name, offset)
+		return nil
+	}
+	location, err = time.LoadLocation(name)
+	return
+}
+
+// failureText — отчёт отправителю; номер обрезаем, чтобы уложиться в одну SMS.
+func failureText(to string) string {
+	if len(to) > 20 {
+		to = to[:20]
+	}
+	if *smsLang == "en" {
+		return "Not delivered: number " + to + " not found or offline"
+	}
+	return "Не доставлено: " + to + " не найден или не в сети"
+}
 
 var gsm = []rune("@£$¥èéùìòÇ\nØø\rÅåΔ_ΦΓΛΩΠΨΣΘΞ\x1bÆæßÉ !\"#¤%&'()*+,-./0123456789:;<=>?¡ABCDEFGHIJKLMNOPQRSTUVWXYZÄÖÑÜ§¿abcdefghijklmnopqrstuvwxyzäöñüà")
 var gsmExt = map[rune]byte{'\f': 10, '^': 20, '{': 40, '}': 41, '\\': 47, '[': 60, '~': 61, ']': 62, '|': 64, '€': 101}
@@ -145,9 +172,15 @@ func deliverTPDU(from, text string, now time.Time) (out [][]byte) {
 		head = append(head, hi<<4|digits[k])
 	}
 	bcd := func(v int) byte { return byte(v%10<<4 | v/10) }
-	_, offset := now.UTC().Zone()
-	stamp := []byte{bcd(now.UTC().Year() % 100), bcd(int(now.UTC().Month())), bcd(now.UTC().Day()),
-		bcd(now.UTC().Hour()), bcd(now.UTC().Minute()), bcd(now.UTC().Second()), bcd(offset / 900)}
+	// Телефон показывает цифры как есть, поэтому кодируем местное время и смещение.
+	t := now.In(location)
+	_, offset := t.Zone()
+	zone := bcd(max(offset, -offset) / 900)
+	if offset < 0 {
+		zone |= 0x08
+	}
+	stamp := []byte{bcd(t.Year() % 100), bcd(int(t.Month())), bcd(t.Day()),
+		bcd(t.Hour()), bcd(t.Minute()), bcd(t.Second()), zone}
 	build := func(dcs byte, udl int, ud []byte) {
 		p := append(slices.Clone(head), 0, dcs)
 		p = append(append(p, stamp...), byte(udl))
@@ -222,6 +255,11 @@ func (s *Server) smsReceive(c *Call, from string) {
 				}
 			}
 			log.Printf("SMS %s -> %s: %s", from, to, status)
+			// Вместо кода ошибки на телефоне принимаем SMS и отвечаем понятным текстом.
+			if !strings.HasPrefix(status, "20") && !slices.Equal(f, previous) &&
+				strings.HasPrefix(s.queueSMS(*smsc, from, failureText(to)), "20") {
+				status = "202 Accepted"
+			}
 			if strings.HasPrefix(status, "20") {
 				previous = f
 				s.transmit(c, smsAck, 0, 0)
