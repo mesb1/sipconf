@@ -82,6 +82,11 @@ PIN передаётся открытым текстом и виден в спи
 - Время в SMS берётся по поясу сервера. Если сервер живёт в UTC, задайте `-timezone Europe/Moscow` или `-timezone +03:00`.
 - Если получатель не найден, отправитель получает SMS с объяснением. Язык: `-sms-lang en` (по умолчанию) или `ru`.
 
+## DTMF
+Поддерживаются RFC 4733 (RFC 2833), SIP INFO и тоны в звуке (inband), настраивать ничего не нужно.
+RFC 4733 и INFO передаются всем остальным в комнате или собеседнику. Абоненты без `telephone-event` получают их как тоны.
+Inband не преобразуется в события. SIP INFO передаётся дальше как RFC 4733 или тон, а не как INFO.
+
 ## Настройка софтфона (MicroSIP, Linphone, Zoiper)
 - Домен/сервер: IP компьютера с sipconf
 - Логин и пароль: любые (или из файла `-auth`)
@@ -183,6 +188,11 @@ Numbers from `-pins` and the SMS centre number are reserved automatically.
 - Long texts arrive as several separate SMS. The queue is kept in memory and lost on restart.
 - If the recipient is not found, the sender gets an explanatory SMS.
 - Protocol 2 is not supported.
+
+## DTMF
+RFC 4733 (RFC 2833), SIP INFO and in-band tones are supported; no configuration is needed.
+RFC 4733 and INFO digits are passed to everyone else in the room or to the other party. Peers without `telephone-event` receive them as tones.
+In-band tones are not converted to events. SIP INFO is forwarded as RFC 4733 or a tone, not as INFO.
 
 ## Softphone setup (MicroSIP, Linphone, Zoiper)
 - Domain/server: IP of the computer running sipconf

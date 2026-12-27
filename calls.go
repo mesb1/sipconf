@@ -12,7 +12,7 @@ import (
 	"time"
 )
 
-const allow = "Allow: INVITE, ACK, BYE, CANCEL, OPTIONS, REGISTER, MESSAGE"
+const allow = "Allow: INVITE, ACK, BYE, CANCEL, OPTIONS, REGISTER, MESSAGE, INFO"
 
 type binding struct {
 	addr    *net.UDPAddr // откуда пришла регистрация (работает и за NAT)
@@ -72,6 +72,8 @@ func (s *Server) handle(m *Message, src *net.UDPAddr) {
 		s.reply(m, src, "200 OK", allow)
 	case "INVITE":
 		s.invite(m, src)
+	case "INFO":
+		s.info(m, src)
 	case "UPDATE":
 		s.mu.Lock()
 		known := s.calls[id] != nil
@@ -257,7 +259,7 @@ func (s *Server) newCall(id, room string, peer *net.UDPAddr) (*Call, error) {
 	return c, nil
 }
 
-func (s *Server) sdp(c *Call, peer *net.UDPAddr, pts ...byte) string {
+func (s *Server) sdp(c *Call, peer *net.UDPAddr, dtmf byte, pts ...byte) string {
 	ip, port := localIP(peer), c.rtp.LocalAddr().(*net.UDPAddr).Port
 	if c.public != nil && !isLocal(peer.IP) {
 		ip, port = c.public.IP.String(), c.public.Port
@@ -265,7 +267,7 @@ func (s *Server) sdp(c *Call, peer *net.UDPAddr, pts ...byte) string {
 	if *pubIP != "" {
 		ip = *pubIP
 	}
-	return buildSDP(ip, port, pts...)
+	return buildSDP(ip, port, dtmf, pts...)
 }
 
 // dial звонит зарегистрированному пользователю от имени from.
@@ -284,8 +286,12 @@ func (s *Server) dial(to, from, room string, m *modem, cancel <-chan struct{}) (
 	d := dialog{callID: c.id, local: fmt.Sprintf("<sip:%s@%s>;tag=%s", from, host, c.tag),
 		remote: "<sip:" + to + "@" + host + ">", target: b.uri, addr: b.addr, cseq: 1}
 	contact := "Contact: <sip:" + from + "@" + host + ">"
+	event := byte(101)
+	if m != nil {
+		event = 0
+	}
 	res, branch := s.transact("INVITE", d, []string{contact, allow, "Content-Type: application/sdp"},
-		s.sdp(c, b.addr, codecs(m == nil)...), cancel)
+		s.sdp(c, b.addr, event, codecs(m == nil)...), cancel)
 	if res == nil || res.Status >= 300 {
 		c.rtp.Close()
 		if res == nil {
@@ -315,6 +321,9 @@ func (s *Server) dial(to, from, room string, m *modem, cancel <-chan struct{}) (
 		return nil, "488 Not Acceptable Here"
 	}
 	c.dlg, c.ack, c.pt, c.acked, c.cseq = d, ack, pt, true, ""
+	if m == nil {
+		c.dtmf = dtmfType(res.Body)
+	}
 	if remote.IP != nil {
 		c.remote = remote
 	}
@@ -329,12 +338,16 @@ func (s *Server) dial(to, from, room string, m *modem, cancel <-chan struct{}) (
 
 // answer отвечает 200 OK на INVITE (и на повторный INVITE того же вызова).
 func (s *Server) answer(c *Call, m *Message, src, remote *net.UDPAddr, pt byte) {
+	event := c.dtmf // kept for session refresh without SDP
+	if strings.TrimSpace(m.Body) != "" && c.modem == nil {
+		event = dtmfType(m.Body)
+	}
 	user := c.room
 	if c.modem != nil || strings.HasPrefix(user, "\x00") {
 		user = "sipconf"
 	}
 	contact := "Contact: <sip:" + user + "@" + s.hostport(src) + ">"
-	ok200 := response(m, src, "200 OK", c.tag, []string{contact, allow, "Content-Type: application/sdp"}, s.sdp(c, src, pt))
+	ok200 := response(m, src, "200 OK", c.tag, []string{contact, allow, "Content-Type: application/sdp"}, s.sdp(c, src, event, pt))
 	cseq := m.Get("cseq")
 
 	s.mu.Lock()
@@ -346,7 +359,7 @@ func (s *Server) answer(c *Call, m *Message, src, remote *net.UDPAddr, pt byte) 
 			c.dlg.target = uriOf(m.Get("from"))
 		}
 	}
-	c.cseq, c.ok, c.pt, c.acked = cseq, ok200, pt, false
+	c.cseq, c.ok, c.pt, c.acked, c.dtmf = cseq, ok200, pt, false, event
 	if remote.IP != nil && !remote.IP.IsUnspecified() {
 		c.remote, c.latched = remote, false
 	}

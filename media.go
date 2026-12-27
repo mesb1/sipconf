@@ -33,9 +33,16 @@ type Call struct {
 	dlg                 dialog       // для отправки BYE
 	peer                string       // Call-ID второй стороны
 	user                string       // чей это вызов
-	received, dropped   int          // статистика RTP
-	ack                 []byte       // наш ACK на исходящий INVITE
-	modem               *modem       // сеанс SMS вместо конференции
+	dtmf                byte         // telephone-event payload type, 0 = not supported
+	digits              chan byte    // SIP INFO digits
+	infoSeq             string
+	tone                []int16 // DTMF tone to mix into this stream
+	evFrom              *Call   // source of the current event
+	evSrc, evTS         uint32
+	evUntil             time.Time // no audio while an event is being sent
+	received, dropped   int       // статистика RTP
+	ack                 []byte    // наш ACK на исходящий INVITE
+	modem               *modem    // сеанс SMS вместо конференции
 	seq                 uint16
 	ts, ssrc            uint32
 	last                time.Time // последний полученный RTP
@@ -62,6 +69,10 @@ func (s *Server) remove(id string) bool {
 		return false
 	}
 	delete(s.calls, id)
+	if c.digits != nil {
+		close(c.digits)
+		c.digits = nil
+	}
 	c.rtp.Close()
 	received, dropped := c.received, c.dropped
 	s.mu.Unlock()
@@ -177,12 +188,16 @@ func parseSDP(sdp string, wide bool) (*net.UDPAddr, byte, bool) {
 	return addr, pt, found && addr.Port > 0
 }
 
-func buildSDP(ip string, port int, pts ...byte) string {
+func buildSDP(ip string, port int, dtmf byte, pts ...byte) string {
 	names := map[byte]string{0: "PCMU", 8: "PCMA", 9: "G722"}
 	list, maps := "", ""
 	for _, pt := range pts {
 		list += fmt.Sprintf(" %d", pt)
 		maps += fmt.Sprintf("a=rtpmap:%d %s/8000\r\n", pt, names[pt])
+	}
+	if dtmf != 0 {
+		list += fmt.Sprintf(" %d", dtmf)
+		maps += fmt.Sprintf("a=rtpmap:%d telephone-event/8000\r\na=fmtp:%d 0-16\r\n", dtmf, dtmf)
 	}
 	return fmt.Sprintf("v=0\r\no=sipconf 1 1 IN IP4 %s\r\ns=sipconf\r\nc=IN IP4 %s\r\nt=0 0\r\n"+
 		"m=audio %d RTP/AVP%s\r\n%sa=ptime:20\r\na=sendrecv\r\n", ip, ip, port, list, maps)
@@ -227,7 +242,11 @@ func (s *Server) receive(c *Call) {
 			c.dropped++
 		} else {
 			c.last = time.Now()
-			if pt := buf[1] & 0x7f; pt == c.pt { // DTMF и прочее пропускаем
+			pt := buf[1] & 0x7f
+			if c.dtmf != 0 && pt == c.dtmf && c.modem == nil {
+				s.relay(c, buf[start:end], binary.BigEndian.Uint32(buf[4:]), buf[1]&0x80 != 0)
+			}
+			if pt == c.pt { // DTMF и прочее пропускаем
 				for _, b := range buf[start:end] {
 					if c.modem != nil {
 						c.modem.receive(decode(pt, b))
@@ -284,8 +303,12 @@ func (s *Server) mix() {
 				if i < len(mine) {
 					v -= int32(mine[i])
 				}
+				if i < len(c.tone) {
+					v += int32(c.tone[i])
+				}
 				pcm[i] = int16(max(-32768, min(32767, v)))
 			}
+			c.tone = c.tone[min(frame, len(c.tone)):]
 			for i := 0; c.modem != nil && i < payload; i++ {
 				pkt[12+i] = encode(c.pt, c.modem.next())
 			}
@@ -296,6 +319,10 @@ func (s *Server) mix() {
 				} else { // G.711: 16 -> 8 кГц
 					pkt[12+i] = encode(c.pt, int16((int(a)+int(b))/2))
 				}
+			}
+			if time.Now().Before(c.evUntil) {
+				c.ts += payload
+				continue
 			}
 			c.seq++
 			c.ts += payload // у G.722 RTP-часы тоже 8000 Гц
