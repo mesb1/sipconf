@@ -66,7 +66,7 @@ func (s *Server) message(m *Message, src *net.UDPAddr) {
 	s.mu.Unlock()
 	if dup {
 		if old != nil {
-			s.conn.WriteToUDP(old, src)
+			s.write(old, src)
 		}
 		return
 	}
@@ -78,6 +78,6 @@ func (s *Server) message(m *Message, src *net.UDPAddr) {
 		s.mu.Lock()
 		s.seen[key] = data
 		s.mu.Unlock()
-		s.conn.WriteToUDP(data, src)
+		s.write(data, src)
 	}()
 }

@@ -105,7 +105,7 @@ func isLocal(ip net.IP) bool {
 }
 
 func localIP(dst *net.UDPAddr) string {
-	c, err := net.DialUDP("udp4", nil, dst)
+	c, err := net.DialUDP("udp4", nil, &net.UDPAddr{IP: dst.IP, Port: dst.Port})
 	if err != nil {
 		return "127.0.0.1"
 	}

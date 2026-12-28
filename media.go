@@ -152,12 +152,16 @@ func codecs(wide bool) (list []byte) {
 	if *usePCMA {
 		list = append(list, 8)
 	}
+	if !wide && *smsG722 { // SMS: G.711 preferred, G.722 last
+		list = append(list, 9)
+	}
 	return
 }
 
 func parseSDP(sdp string, wide bool) (*net.UDPAddr, byte, bool) {
 	addr := &net.UDPAddr{}
 	pt, found, inAudio, seenMedia := byte(0), false, false, false
+	fallback := false // SMS over G.722
 	for _, l := range strings.Split(sdp, "\n") {
 		f := strings.Fields(strings.TrimSpace(l))
 		if len(f) == 0 {
@@ -176,6 +180,9 @@ func parseSDP(sdp string, wide bool) (*net.UDPAddr, byte, bool) {
 					pt, found = 9, true
 					break
 				}
+				if x == "9" && !wide && *smsG722 {
+					fallback = true
+				}
 				if (x == "0" && *usePCMU || x == "8" && *usePCMA) && !found {
 					n, _ := strconv.Atoi(x)
 					pt, found = byte(n), true
@@ -184,6 +191,9 @@ func parseSDP(sdp string, wide bool) (*net.UDPAddr, byte, bool) {
 		case f[0] == "c=IN" && len(f) == 3 && (!seenMedia || inAudio):
 			addr.IP = net.ParseIP(f[2])
 		}
+	}
+	if !found && fallback {
+		pt, found = 9, true
 	}
 	return addr, pt, found && addr.Port > 0
 }
@@ -248,7 +258,10 @@ func (s *Server) receive(c *Call) {
 			}
 			if pt == c.pt { // DTMF и прочее пропускаем
 				for _, b := range buf[start:end] {
-					if c.modem != nil {
+					if c.modem != nil && pt == 9 {
+						x, y := c.dec.decode(b)
+						c.modem.receive(int16((int(x) + int(y)) / 2)) // 16 -> 8 kHz
+					} else if c.modem != nil {
 						c.modem.receive(decode(pt, b))
 					} else {
 						c.decodeByte(b)
@@ -310,7 +323,13 @@ func (s *Server) mix() {
 			}
 			c.tone = c.tone[min(frame, len(c.tone)):]
 			for i := 0; c.modem != nil && i < payload; i++ {
-				pkt[12+i] = encode(c.pt, c.modem.next())
+				v := c.modem.next()
+				if c.pt == 9 { // 8 -> 16 kHz
+					pkt[12+i] = c.enc.encode(int16((int(c.prev)+int(v))/2), v)
+					c.prev = v
+				} else {
+					pkt[12+i] = encode(c.pt, v)
+				}
 			}
 			for i := 0; c.modem == nil && i < payload; i++ {
 				a, b := pcm[2*i], pcm[2*i+1]

@@ -45,7 +45,7 @@ func (s *Server) lookup(user string) (binding, bool) {
 }
 
 func (s *Server) reply(m *Message, src *net.UDPAddr, status string, extra ...string) {
-	s.conn.WriteToUDP(response(m, src, status, token(), extra, ""), src)
+	s.write(response(m, src, status, token(), extra, ""), src)
 }
 
 func (s *Server) handle(m *Message, src *net.UDPAddr) {
@@ -64,7 +64,7 @@ func (s *Server) handle(m *Message, src *net.UDPAddr) {
 			default:
 			}
 		} else if c != nil && c.ack != nil && m.Status == 200 && strings.HasSuffix(m.Get("cseq"), "INVITE") {
-			s.conn.WriteToUDP(c.ack, c.dlg.addr) // наш ACK потерялся
+			s.write(c.ack, c.dlg.addr) // наш ACK потерялся
 		}
 	case "REGISTER":
 		s.register(m, src)
@@ -145,7 +145,7 @@ func (s *Server) register(m *Message, src *net.UDPAddr) {
 	}
 	ttl = min(ttl, 3600)
 	if reserved(user) {
-		log.Printf("registration rejected: number %q is reserved by the server (%s)", user, src)
+		log.Printf("registration rejected: number %q is reserved by the server (%s)", user, addrName(src))
 		s.reply(m, src, "403 Forbidden")
 		return
 	}
@@ -169,8 +169,12 @@ func (s *Server) register(m *Message, src *net.UDPAddr) {
 // --- исходящие запросы ---
 
 func request(method, uri, branch string, d dialog, cseq int, extra []string, body string, via string) []byte {
+	proto := "UDP"
+	if isTCP(d.addr) {
+		proto = "TCP"
+	}
 	var b strings.Builder
-	fmt.Fprintf(&b, "%s %s SIP/2.0\r\nVia: SIP/2.0/UDP %s;rport;branch=%s\r\nMax-Forwards: 70\r\n", method, uri, via, branch)
+	fmt.Fprintf(&b, "%s %s SIP/2.0\r\nVia: SIP/2.0/%s %s;rport;branch=%s\r\nMax-Forwards: 70\r\n", method, uri, proto, via, branch)
 	for _, r := range d.routes {
 		b.WriteString("Route: " + r + "\r\n")
 	}
@@ -184,7 +188,7 @@ func request(method, uri, branch string, d dialog, cseq int, extra []string, bod
 
 func (s *Server) hostport(peer *net.UDPAddr) string {
 	ip, port := localIP(peer), s.conn.LocalAddr().(*net.UDPAddr).Port
-	if s.public != nil && !isLocal(peer.IP) {
+	if s.public != nil && !isTCP(peer) && !isLocal(peer.IP) {
 		ip, port = s.public.IP.String(), s.public.Port
 	}
 	if *pubIP != "" {
@@ -209,9 +213,14 @@ func (s *Server) transact(method string, d dialog, extra []string, body string, 
 	}()
 
 	data := request(method, d.target, branch, d, d.cseq, extra, body, s.hostport(d.addr))
-	s.conn.WriteToUDP(data, d.addr)
+	if s.write(data, d.addr) != nil {
+		return nil, branch
+	}
 	limit, delay := time.After(32*time.Second), 500*time.Millisecond
 	retry := time.After(delay)
+	if isTCP(d.addr) {
+		retry = nil
+	}
 	for {
 		select {
 		case m := <-ch:
@@ -223,17 +232,17 @@ func (s *Server) transact(method string, d dialog, extra []string, body string, 
 				limit = time.After(60 * time.Second) // звонит
 			}
 		case <-retry:
-			s.conn.WriteToUDP(data, d.addr)
+			s.write(data, d.addr)
 			delay = min(delay*2, 4*time.Second)
 			retry = time.After(delay)
 		case <-limit:
 			cancel = nil
 			if method == "INVITE" {
-				s.conn.WriteToUDP(request("CANCEL", d.target, branch, d, d.cseq, nil, "", s.hostport(d.addr)), d.addr)
+				s.write(request("CANCEL", d.target, branch, d, d.cseq, nil, "", s.hostport(d.addr)), d.addr)
 			}
 			return nil, branch
 		case <-cancel: // шлём CANCEL и ждём окончательный ответ, чтобы его подтвердить
-			s.conn.WriteToUDP(request("CANCEL", d.target, branch, d, d.cseq, nil, "", s.hostport(d.addr)), d.addr)
+			s.write(request("CANCEL", d.target, branch, d, d.cseq, nil, "", s.hostport(d.addr)), d.addr)
 			cancel, retry, limit = nil, nil, time.After(5*time.Second)
 		}
 	}
@@ -285,7 +294,7 @@ func (s *Server) dial(to, from, room string, m *modem, cancel <-chan struct{}) (
 	host := s.hostport(b.addr)
 	d := dialog{callID: c.id, local: fmt.Sprintf("<sip:%s@%s>;tag=%s", from, host, c.tag),
 		remote: "<sip:" + to + "@" + host + ">", target: b.uri, addr: b.addr, cseq: 1}
-	contact := "Contact: <sip:" + from + "@" + host + ">"
+	contact := "Contact: <sip:" + from + "@" + host + transportParam(b.addr) + ">"
 	event := byte(101)
 	if m != nil {
 		event = 0
@@ -299,7 +308,7 @@ func (s *Server) dial(to, from, room string, m *modem, cancel <-chan struct{}) (
 		}
 		fail := d
 		fail.remote = res.Get("to")
-		s.conn.WriteToUDP(request("ACK", d.target, branch, fail, d.cseq, nil, "", host), d.addr)
+		s.write(request("ACK", d.target, branch, fail, d.cseq, nil, "", host), d.addr)
 		if res.Status == 486 || res.Status == 600 {
 			return nil, "486 Busy Here"
 		}
@@ -313,7 +322,7 @@ func (s *Server) dial(to, from, room string, m *modem, cancel <-chan struct{}) (
 		d.target = u
 	}
 	ack := request("ACK", d.target, "z9hG4bK"+token(), d, d.cseq, nil, "", host)
-	s.conn.WriteToUDP(ack, d.addr)
+	s.write(ack, d.addr)
 	remote, pt, ok := parseSDP(res.Body, m == nil)
 	if !ok {
 		c.rtp.Close()
@@ -346,7 +355,7 @@ func (s *Server) answer(c *Call, m *Message, src, remote *net.UDPAddr, pt byte) 
 	if c.modem != nil || strings.HasPrefix(user, "\x00") {
 		user = "sipconf"
 	}
-	contact := "Contact: <sip:" + user + "@" + s.hostport(src) + ">"
+	contact := "Contact: <sip:" + user + "@" + s.hostport(src) + transportParam(src) + ">"
 	ok200 := response(m, src, "200 OK", c.tag, []string{contact, allow, "Content-Type: application/sdp"}, s.sdp(c, src, event, pt))
 	cseq := m.Get("cseq")
 
@@ -369,7 +378,7 @@ func (s *Server) answer(c *Call, m *Message, src, remote *net.UDPAddr, pt byte) 
 	if !known {
 		go s.receive(c)
 	}
-	s.conn.WriteToUDP(ok200, src)
+	s.write(ok200, src)
 	go s.retransmit(c, cseq, ok200, src)
 }
 
@@ -380,11 +389,11 @@ func (s *Server) invite(m *Message, src *net.UDPAddr) {
 	c, ringing := s.calls[id], s.ringing[id] != nil
 	s.mu.Unlock()
 	if ringing {
-		s.conn.WriteToUDP(response(m, src, "180 Ringing", "", nil, ""), src)
+		s.write(response(m, src, "180 Ringing", "", nil, ""), src)
 		return
 	}
 	if c != nil && c.cseq == cseq { // повтор того же INVITE
-		s.conn.WriteToUDP(c.ok, src)
+		s.write(c.ok, src)
 		return
 	}
 	if c != nil && strings.TrimSpace(m.Body) == "" { // обновление сессии без SDP
@@ -425,7 +434,7 @@ func (s *Server) invite(m *Message, src *net.UDPAddr) {
 		room, deny = checkPin(dialed, id+cseq+m.URI, src.IP)
 	}
 	if deny != "" {
-		log.Printf("rejected: wrong PIN or blocked (%s)", src)
+		log.Printf("rejected: wrong PIN or blocked (%s)", addrName(src))
 		s.reply(m, src, deny)
 		return
 	}
@@ -447,7 +456,7 @@ func (s *Server) invite(m *Message, src *net.UDPAddr) {
 	}
 	c.user = from
 	s.answer(c, m, src, remote, pt)
-	log.Printf("[%s] %s joined (%s)", c.label(), from, src)
+	log.Printf("[%s] %s joined (%s)", c.label(), from, addrName(src))
 	if isSMS {
 		go s.smsReceive(c, from)
 	}
@@ -457,7 +466,7 @@ func (s *Server) invite(m *Message, src *net.UDPAddr) {
 func (s *Server) connect(m *Message, src *net.UDPAddr, to, from string, remote *net.UDPAddr, pt byte, cancel chan struct{}) {
 	id, tag := m.Get("call-id"), token()
 	room := "\x00" + id
-	s.conn.WriteToUDP(response(m, src, "180 Ringing", tag, nil, ""), src)
+	s.write(response(m, src, "180 Ringing", tag, nil, ""), src)
 	log.Printf("call %s -> %s", from, to)
 	b, status := s.dial(to, from, room, nil, cancel)
 
@@ -482,7 +491,7 @@ func (s *Server) connect(m *Message, src *net.UDPAddr, to, from string, remote *
 		// Повторяем отказ на случай потери пакета.
 		data := response(m, src, status, tag, nil, "")
 		for i := 0; i < 3; i++ {
-			s.conn.WriteToUDP(data, src)
+			s.write(data, src)
 			time.Sleep(time.Second)
 		}
 		return
@@ -510,7 +519,7 @@ func (s *Server) retransmit(c *Call, cseq string, data []byte, dst *net.UDPAddr)
 		if done {
 			return
 		}
-		s.conn.WriteToUDP(data, dst)
+		s.write(data, dst)
 		delay = min(delay*2, 4*time.Second)
 	}
 	s.hangup(c.id)

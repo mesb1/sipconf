@@ -177,7 +177,7 @@ func (s *Server) authorize(m *Message, src *net.UDPAddr, user string) bool {
 			}
 			if f.key != p["response"] {
 				f.count, f.last, f.key = f.count+1, time.Now(), p["response"]
-				log.Printf("auth: wrong login or password (%s)", src)
+				log.Printf("auth: wrong login or password (%s)", addrName(src))
 			}
 		}
 	}

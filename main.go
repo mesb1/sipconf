@@ -20,6 +20,8 @@ var (
 	useSMS     = flag.Bool("sms", false, "SMS per ETSI ES 201 912 (protocol 1)")
 	authFile   = flag.String("auth", "", "login:password file; without it everyone is accepted")
 	roomList   = flag.String("rooms", "", "room numbers that cannot be registered: 100,200")
+	useTCP     = flag.Bool("tcp", false, "also accept SIP over TCP on the -listen address")
+	smsG722    = flag.Bool("sms-g722", false, "allow SMS over G.722 when the peer offers no G.711")
 	smsc       = flag.String("smsc", "9000", "SMS centre number")
 	timezone   = flag.String("timezone", "", "SMS time zone: Europe/Berlin or +03:00 (server zone by default)")
 	smsLang    = flag.String("sms-lang", "en", "language of the \"not delivered\" SMS: en or ru")
@@ -40,8 +42,8 @@ func main() {
 	if !*usePCMU && !*usePCMA && !*useG722 {
 		log.Fatal("all codecs are disabled")
 	}
-	if *useSMS && !*usePCMU && !*usePCMA {
-		log.Fatal("SMS requires PCMU or PCMA")
+	if *useSMS && !*usePCMU && !*usePCMA && !*smsG722 {
+		log.Fatal("SMS requires PCMU, PCMA or -sms-g722")
 	}
 	if err := loadTimezone(*timezone); err != nil {
 		log.Fatal(err)
@@ -73,6 +75,14 @@ func main() {
 		log.Printf("authentication enabled, users: %d", len(accounts))
 		go s.watchAccounts(*authFile)
 	}
+	if *useTCP {
+		l, err := net.Listen("tcp4", *listen)
+		if err != nil {
+			log.Fatal(err)
+		}
+		log.Printf("SIP server listening on TCP %s", l.Addr())
+		go s.serveTCP(l)
+	}
 	go s.mix()
 	log.Printf("SIP server listening on UDP %s", conn.LocalAddr())
 
@@ -85,7 +95,7 @@ func main() {
 			continue
 		}
 		if m := parse(string(buf[:n])); m != nil {
-			s.handle(m, src)
+			s.dispatch(m, src)
 		}
 	}
 }

@@ -78,9 +78,16 @@ PIN передаётся открытым текстом и виден в спи
 - Отправителем в SMS могут быть только цифры, поэтому используйте цифровые логины.
 - Получателям из `-sms-users` можно писать и из софтфона (SIP MESSAGE), даже без `-messages`.
 - Длинный текст приходит несколькими отдельными SMS. Очередь хранится в памяти и теряется при перезапуске.
+- SMS идёт по G.711. Для устройств, умеющих только G.722, есть `-sms-g722` (выключен по умолчанию).
 - Protocol 2 не поддерживается.
 - Время в SMS берётся по поясу сервера. Если сервер живёт в UTC, задайте `-timezone Europe/Moscow` или `-timezone +03:00`.
 - Если получатель не найден, отправитель получает SMS с объяснением. Язык: `-sms-lang en` (по умолчанию) или `ru`.
+
+## SIP по TCP
+    ./sipconf -tcp
+
+SIP принимается по UDP и TCP на одном адресе `-listen`; в софтфоне выберите транспорт TCP. RTP всегда идёт по UDP.
+Регистрация по TCP действует, пока открыто соединение. TLS не поддерживается. Откройте порт: `sudo ufw allow 5060/tcp`.
 
 ## DTMF
 Поддерживаются RFC 4733 (RFC 2833), SIP INFO и тоны в звуке (inband), настраивать ничего не нужно.
@@ -90,7 +97,7 @@ Inband не преобразуется в события. SIP INFO переда�
 ## Настройка софтфона (MicroSIP, Linphone, Zoiper)
 - Домен/сервер: IP компьютера с sipconf
 - Логин и пароль: любые (или из файла `-auth`)
-- Транспорт: UDP; SRTP, ICE и STUN выключить
+- Транспорт: UDP (или TCP с `-tcp`); SRTP, ICE и STUN выключить
 - Кодеки: PCMU, PCMA или G.722 (с флагом -g722)
 
 Затем наберите номер комнаты, например 100.
@@ -100,7 +107,7 @@ Inband не преобразуется в события. SIP INFO переда�
     sudo ufw allow 10000:10200/udp
 
 ## Ограничения
-- Только IPv4, UDP, G.711/G.722, аудио. Нет TCP/TLS, SRTP и видео.
+- Только IPv4, G.711/G.722, аудио. Нет TLS, SRTP и видео.
 - Диапазон по умолчанию вмещает около 100 участников.
 - Без `-auth` любой может зарегистрироваться под чужим номером и получать его звонки и сообщения. Не открывайте сервер в интернет: используйте LAN или VPN.
 - Если сервер за NAT, укажите внешний адрес в -ip и пробросьте порты. Локальные клиенты тогда тоже получат внешний адрес.
@@ -187,7 +194,14 @@ Numbers from `-pins` and the SMS centre number are reserved automatically.
 - `-sms-users` recipients can also be messaged from a softphone (SIP MESSAGE), even without `-messages`.
 - Long texts arrive as several separate SMS. The queue is kept in memory and lost on restart.
 - If the recipient is not found, the sender gets an explanatory SMS.
+- SMS uses G.711. For devices that only do G.722 there is `-sms-g722` (off by default).
 - Protocol 2 is not supported.
+
+## SIP over TCP
+    ./sipconf -tcp
+
+SIP is accepted over UDP and TCP on the same `-listen` address; select the TCP transport in the softphone. RTP always uses UDP.
+A TCP registration lasts while the connection is open. TLS is not supported. Open the port: `sudo ufw allow 5060/tcp`.
 
 ## DTMF
 RFC 4733 (RFC 2833), SIP INFO and in-band tones are supported; no configuration is needed.
@@ -197,7 +211,7 @@ In-band tones are not converted to events. SIP INFO is forwarded as RFC 4733 or 
 ## Softphone setup (MicroSIP, Linphone, Zoiper)
 - Domain/server: IP of the computer running sipconf
 - Login and password: any (or those from the `-auth` file)
-- Transport: UDP; disable SRTP, ICE and STUN
+- Transport: UDP (or TCP with `-tcp`); disable SRTP, ICE and STUN
 - Codecs: PCMU, PCMA or G.722 (with `-g722`)
 
 Then dial a room number, for example 100.
@@ -207,7 +221,7 @@ Then dial a room number, for example 100.
     sudo ufw allow 10000:10200/udp
 
 ## Limitations
-- IPv4, UDP, G.711/G.722 audio only. No TCP/TLS, SRTP or video.
+- IPv4, G.711/G.722 audio only. No TLS, SRTP or video.
 - The default port range holds about 100 participants.
 - Without `-auth` anyone can register under someone else's number and receive their calls and messages. Do not expose the server to the internet: use a LAN or VPN.
 - Behind NAT, set the public address with `-ip` and forward the ports. Local clients will then get the public address too.
