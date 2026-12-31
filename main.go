@@ -15,21 +15,25 @@ var (
 )
 
 var (
-	allowCalls = flag.Bool("calls", true, "calls between registered users")
-	allowMsg   = flag.Bool("messages", false, "relay SIP MESSAGE between users")
-	useSMS     = flag.Bool("sms", false, "SMS per ETSI ES 201 912 (protocol 1)")
-	authFile   = flag.String("auth", "", "login:password file; without it everyone is accepted")
-	roomList   = flag.String("rooms", "", "room numbers that cannot be registered: 100,200")
-	logUsers   = flag.Bool("log-users", false, "log users connecting and disconnecting (IP, login, User-Agent, total)")
-	logFile    = flag.String("logfile", "", "also write all messages to this file")
-	localNet   = flag.String("localnet", "", "local networks that must not get the -ip address: 192.168.1.0/24,10.8.0.0/24")
-	localAddr  = flag.String("local-ip", "", "address advertised to local networks (auto-detected by default)")
-	useTCP     = flag.Bool("tcp", false, "also accept SIP over TCP on the -listen address")
-	smsG722    = flag.Bool("sms-g722", false, "allow SMS over G.722 when the peer offers no G.711")
-	smsc       = flag.String("smsc", "9000", "SMS centre number")
-	timezone   = flag.String("timezone", "", "SMS time zone: Europe/Berlin or +03:00 (server zone by default)")
-	smsLang    = flag.String("sms-lang", "en", "language of the \"not delivered\" SMS: en or ru")
-	smsUsers   = flag.String("sms-users", "", "logins that receive messages as SMS (comma-separated)")
+	allowCalls  = flag.Bool("calls", true, "calls between registered users")
+	allowMsg    = flag.Bool("messages", false, "relay SIP MESSAGE between users")
+	useSMS      = flag.Bool("sms", false, "SMS per ETSI ES 201 912 (protocol 1)")
+	authFile    = flag.String("auth", "", "login:password file; without it everyone is accepted")
+	roomList    = flag.String("rooms", "", "room numbers that cannot be registered: 100,200")
+	maxCallFlag = flag.String("max-call", "0", "maximum call duration: 90, 10s, 20m, 2h (0 = unlimited)")
+	userCall    = flag.String("user-max-call", "", "per-login limits overriding -max-call: 201:10m,202:2h (0 = unlimited)")
+	regFlag     = flag.String("reg-timeout", "1h", "maximum registration lifetime without refresh")
+	rtpFlag     = flag.String("rtp-timeout", "5m", "end a call when no audio arrives for this long (0 = never)")
+	logUsers    = flag.Bool("log-users", false, "log users connecting and disconnecting (IP, login, User-Agent, total)")
+	logFile     = flag.String("logfile", "", "also write all messages to this file")
+	localNet    = flag.String("localnet", "", "local networks that must not get the -ip address: 192.168.1.0/24,10.8.0.0/24")
+	localAddr   = flag.String("local-ip", "", "address advertised to local networks (auto-detected by default)")
+	useTCP      = flag.Bool("tcp", false, "also accept SIP over TCP on the -listen address")
+	smsG722     = flag.Bool("sms-g722", false, "allow SMS over G.722 when the peer offers no G.711")
+	smsc        = flag.String("smsc", "9000", "SMS centre number")
+	timezone    = flag.String("timezone", "", "SMS time zone: Europe/Berlin or +03:00 (server zone by default)")
+	smsLang     = flag.String("sms-lang", "en", "language of the \"not delivered\" SMS: en or ru")
+	smsUsers    = flag.String("sms-users", "", "logins that receive messages as SMS (comma-separated)")
 )
 
 var (
@@ -56,6 +60,9 @@ func main() {
 		log.Fatal(err)
 	}
 	if err := loadLocalNets(*localNet, *localAddr); err != nil {
+		log.Fatal(err)
+	}
+	if err := loadLimits(*maxCallFlag, *userCall, *regFlag, *rtpFlag); err != nil {
 		log.Fatal(err)
 	}
 	if err := loadPins(*pinList); err != nil {

@@ -92,12 +92,22 @@ PIN передаётся открытым текстом и виден в спи
 - `-local-ip`: какой адрес им отдавать. Без флага определяется сам для каждой сети. Если задан без `-localnet`, локальными считаются все частные сети.
 - Без `-localnet` и `-local-ip` адрес из `-ip` получают все.
 
+## Ограничения по времени
+    ./sipconf -max-call 1h -user-max-call 201:10m,202:0 -reg-timeout 2m -rtp-timeout 30s
+
+Время задаётся в секундах (`90`) или с единицами: `10s`, `20m`, `30h`, `1h30m`.
+
+- `-max-call`: предел длительности звонка для каждого участника (по умолчанию нет).
+- `-user-max-call`: свой предел для логина, заменяет общий; `0` означает без ограничения. В личном звонке действует меньший из двух.
+- `-reg-timeout`: сколько живёт регистрация без обновления (по умолчанию 1h).
+- `-rtp-timeout`: через сколько без звука от участника завершить вызов, например при пропаже интернета (по умолчанию 5m, `0` — никогда). Для удержания без звука не меньше 30 минут. Если телефоны не шлют RTP при тишине (VAD), не делайте значение маленьким.
+
 ## Логи
     ./sipconf -log-users -logfile sipconf.log
 
 - `-log-users`: подключение и отключение пользователей (регистрация): логин, IP, User-Agent и число зарегистрированных.
 - `-logfile`: все сообщения программы дописываются в файл и выводятся на экран. Для ротации в logrotate используйте `copytruncate`.
-- Если телефон пропал без отмены регистрации по UDP, отключение видно после её истечения (до часа).
+- Если телефон пропал без отмены регистрации по UDP, отключение видно после её истечения (см. `-reg-timeout`).
 
 ## SIP по TCP
     ./sipconf -tcp
@@ -222,12 +232,22 @@ Numbers from `-pins` and the SMS centre number are reserved automatically.
 - `-local-ip`: the address they get. Auto-detected per network by default. If set without `-localnet`, all private networks count as local.
 - Without `-localnet` and `-local-ip` everyone gets the `-ip` address.
 
+## Time limits
+    ./sipconf -max-call 1h -user-max-call 201:10m,202:0 -reg-timeout 2m -rtp-timeout 30s
+
+Durations are seconds (`90`) or have units: `10s`, `20m`, `30h`, `1h30m`.
+
+- `-max-call`: maximum call duration per participant (none by default).
+- `-user-max-call`: per-login limit replacing the common one; `0` means unlimited. In a private call the shorter limit applies.
+- `-reg-timeout`: how long a registration lives without refresh (default 1h).
+- `-rtp-timeout`: end a call after this long without audio from a participant, e.g. lost internet (default 5m, `0` = never). On hold without audio it is at least 30 minutes. Do not set it low if phones stop sending RTP during silence (VAD).
+
 ## Logs
     ./sipconf -log-users -logfile sipconf.log
 
 - `-log-users`: users connecting and disconnecting (registration): login, IP, User-Agent and the number of registered users.
 - `-logfile`: all program messages are appended to the file and still printed. For rotation use `copytruncate` in logrotate.
-- If a UDP phone vanishes without unregistering, the disconnect shows when the registration expires (up to an hour).
+- If a UDP phone vanishes without unregistering, the disconnect shows when the registration expires (see `-reg-timeout`).
 
 ## SIP over TCP
     ./sipconf -tcp

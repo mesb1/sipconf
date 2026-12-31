@@ -144,7 +144,7 @@ func (s *Server) register(m *Message, src *net.UDPAddr) {
 			ttl = v
 		}
 	}
-	ttl = min(ttl, 3600)
+	ttl = min(ttl, int(regTimeout.Seconds()))
 	if reserved(user) {
 		log.Printf("registration rejected: number %q is reserved by the server (%s)", user, addrName(src))
 		s.reply(m, src, "403 Forbidden")
@@ -337,6 +337,7 @@ func (s *Server) dial(to, from, room string, m *modem, cancel <-chan struct{}) (
 	if remote.IP != nil {
 		c.remote = remote
 	}
+	c.start, c.last = time.Now(), time.Now()
 	s.mu.Lock()
 	s.calls[c.id] = c
 	s.mu.Unlock()
@@ -362,6 +363,13 @@ func (s *Server) answer(c *Call, m *Message, src, remote *net.UDPAddr, pt byte) 
 
 	s.mu.Lock()
 	_, known := s.calls[c.id]
+	if !known {
+		c.start, c.last = time.Now(), time.Now()
+	}
+	if strings.TrimSpace(m.Body) != "" {
+		c.held = strings.Contains(m.Body, "a=inactive") || strings.Contains(m.Body, "a=recvonly")
+		c.last = time.Now()
+	}
 	if c.dlg.callID == "" { // первый INVITE: запоминаем диалог
 		c.dlg = dialog{callID: c.id, local: m.Get("to") + ";tag=" + c.tag, remote: m.Get("from"),
 			target: uriOf(m.Get("contact")), routes: m.Headers["record-route"], addr: src}

@@ -33,6 +33,8 @@ type Call struct {
 	dlg                 dialog       // для отправки BYE
 	peer                string       // Call-ID второй стороны
 	user                string       // чей это вызов
+	start               time.Time    // when the call was answered
+	held                bool         // the peer announced it sends no audio
 	dtmf                byte         // telephone-event payload type, 0 = not supported
 	digits              chan byte    // SIP INFO digits
 	infoSeq             string
@@ -288,7 +290,8 @@ func (s *Server) mix() {
 		sums := map[string]*[frame]int32{}
 		own := map[*Call][]int16{}
 		for id, c := range s.calls {
-			if time.Since(c.last) > 5*time.Minute {
+			if reason := c.expired(); reason != "" {
+				log.Printf("[%s] ending call of %s: %s", c.label(), c.user, reason)
 				stale = append(stale, id)
 			}
 			if sums[c.room] == nil {
