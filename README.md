@@ -92,6 +92,13 @@ PIN передаётся открытым текстом и виден в спи
 - `-local-ip`: какой адрес им отдавать. Без флага определяется сам для каждой сети. Если задан без `-localnet`, локальными считаются все частные сети.
 - Без `-localnet` и `-local-ip` адрес из `-ip` получают все.
 
+## Логи
+    ./sipconf -log-users -logfile sipconf.log
+
+- `-log-users`: подключение и отключение пользователей (регистрация): логин, IP, User-Agent и число зарегистрированных.
+- `-logfile`: все сообщения программы дописываются в файл и выводятся на экран. Для ротации в logrotate используйте `copytruncate`.
+- Если телефон пропал без отмены регистрации по UDP, отключение видно после её истечения (до часа).
+
 ## SIP по TCP
     ./sipconf -tcp
 
@@ -214,6 +221,13 @@ Numbers from `-pins` and the SMS centre number are reserved automatically.
 - `-localnet`: networks whose clients get a local address.
 - `-local-ip`: the address they get. Auto-detected per network by default. If set without `-localnet`, all private networks count as local.
 - Without `-localnet` and `-local-ip` everyone gets the `-ip` address.
+
+## Logs
+    ./sipconf -log-users -logfile sipconf.log
+
+- `-log-users`: users connecting and disconnecting (registration): login, IP, User-Agent and the number of registered users.
+- `-logfile`: all program messages are appended to the file and still printed. For rotation use `copytruncate` in logrotate.
+- If a UDP phone vanishes without unregistering, the disconnect shows when the registration expires (up to an hour).
 
 ## SIP over TCP
     ./sipconf -tcp

@@ -20,6 +20,8 @@ var (
 	useSMS     = flag.Bool("sms", false, "SMS per ETSI ES 201 912 (protocol 1)")
 	authFile   = flag.String("auth", "", "login:password file; without it everyone is accepted")
 	roomList   = flag.String("rooms", "", "room numbers that cannot be registered: 100,200")
+	logUsers   = flag.Bool("log-users", false, "log users connecting and disconnecting (IP, login, User-Agent, total)")
+	logFile    = flag.String("logfile", "", "also write all messages to this file")
 	localNet   = flag.String("localnet", "", "local networks that must not get the -ip address: 192.168.1.0/24,10.8.0.0/24")
 	localAddr  = flag.String("local-ip", "", "address advertised to local networks (auto-detected by default)")
 	useTCP     = flag.Bool("tcp", false, "also accept SIP over TCP on the -listen address")
@@ -41,6 +43,9 @@ var (
 
 func main() {
 	flag.Parse()
+	if err := setupLog(*logFile); err != nil {
+		log.Fatal(err)
+	}
 	if !*usePCMU && !*usePCMA && !*useG722 {
 		log.Fatal("all codecs are disabled")
 	}
@@ -89,6 +94,7 @@ func main() {
 		go s.serveTCP(l)
 	}
 	go s.mix()
+	go s.expireUsers()
 	log.Printf("SIP server listening on UDP %s", conn.LocalAddr())
 
 	buf := make([]byte, 65535)

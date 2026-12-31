@@ -87,7 +87,7 @@ func (s *Server) revoke(user string) {
 	var ids []string
 	for name := range s.users {
 		if unescape(name) == user {
-			delete(s.users, name)
+			s.dropUser(name, "access revoked")
 		}
 	}
 	for id, c := range s.calls {

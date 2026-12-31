@@ -18,6 +18,7 @@ type binding struct {
 	addr    *net.UDPAddr // откуда пришла регистрация (работает и за NAT)
 	uri     string
 	expires time.Time
+	agent   string // User-Agent
 }
 
 type dialog struct {
@@ -156,9 +157,9 @@ func (s *Server) register(m *Message, src *net.UDPAddr) {
 	if user != "" && contact != "" {
 		s.mu.Lock()
 		if ttl <= 0 || contact == "*" {
-			delete(s.users, user)
+			s.dropUser(user, "unregistered")
 		} else {
-			s.users[user] = binding{src, uriOf(contact), time.Now().Add(time.Duration(ttl) * time.Second)}
+			s.addUser(user, binding{src, uriOf(contact), time.Now().Add(time.Duration(ttl) * time.Second), m.Get("user-agent")})
 			extra = append(extra, "Contact: <"+uriOf(contact)+">;expires="+strconv.Itoa(ttl))
 		}
 		s.mu.Unlock()

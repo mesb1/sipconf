@@ -101,7 +101,7 @@ func (s *Server) readTCP(p *tcpPeer, src *net.UDPAddr) {
 		s.mu.Lock() // registrations made over this connection are gone
 		for user, b := range s.users {
 			if b.addr.String() == src.String() {
-				delete(s.users, user)
+				s.dropUser(user, "TCP closed")
 			}
 		}
 		s.mu.Unlock()
