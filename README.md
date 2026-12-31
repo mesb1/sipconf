@@ -83,6 +83,15 @@ PIN передаётся открытым текстом и виден в спи
 - Время в SMS берётся по поясу сервера. Если сервер живёт в UTC, задайте `-timezone Europe/Moscow` или `-timezone +03:00`.
 - Если получатель не найден, отправитель получает SMS с объяснением. Язык: `-sms-lang en` (по умолчанию) или `ru`.
 
+## Сервер за NAT
+    ./sipconf -ip 203.0.113.10 -localnet 192.168.1.0/24,10.8.0.0/24
+    ./sipconf -ip 203.0.113.10 -localnet 192.168.1.0/24 -local-ip 192.168.1.5
+
+- `-ip`: внешний адрес для клиентов из интернета.
+- `-localnet`: сети, клиенты из которых получают локальный адрес.
+- `-local-ip`: какой адрес им отдавать. Без флага определяется сам для каждой сети. Если задан без `-localnet`, локальными считаются все частные сети.
+- Без `-localnet` и `-local-ip` адрес из `-ip` получают все.
+
 ## SIP по TCP
     ./sipconf -tcp
 
@@ -110,7 +119,7 @@ Inband не преобразуется в события. SIP INFO переда�
 - Только IPv4, G.711/G.722, аудио. Нет TLS, SRTP и видео.
 - Диапазон по умолчанию вмещает около 100 участников.
 - Без `-auth` любой может зарегистрироваться под чужим номером и получать его звонки и сообщения. Не открывайте сервер в интернет: используйте LAN или VPN.
-- Если сервер за NAT, укажите внешний адрес в -ip и пробросьте порты. Локальные клиенты тогда тоже получат внешний адрес.
+- Если сервер за NAT, укажите внешний адрес в -ip и пробросьте порты. Для локальных клиентов добавьте `-localnet`.
 
 ---
 
@@ -197,6 +206,15 @@ Numbers from `-pins` and the SMS centre number are reserved automatically.
 - SMS uses G.711. For devices that only do G.722 there is `-sms-g722` (off by default).
 - Protocol 2 is not supported.
 
+## Server behind NAT
+    ./sipconf -ip 203.0.113.10 -localnet 192.168.1.0/24,10.8.0.0/24
+    ./sipconf -ip 203.0.113.10 -localnet 192.168.1.0/24 -local-ip 192.168.1.5
+
+- `-ip`: public address for internet clients.
+- `-localnet`: networks whose clients get a local address.
+- `-local-ip`: the address they get. Auto-detected per network by default. If set without `-localnet`, all private networks count as local.
+- Without `-localnet` and `-local-ip` everyone gets the `-ip` address.
+
 ## SIP over TCP
     ./sipconf -tcp
 
@@ -224,4 +242,4 @@ Then dial a room number, for example 100.
 - IPv4, G.711/G.722 audio only. No TLS, SRTP or video.
 - The default port range holds about 100 participants.
 - Without `-auth` anyone can register under someone else's number and receive their calls and messages. Do not expose the server to the internet: use a LAN or VPN.
-- Behind NAT, set the public address with `-ip` and forward the ports. Local clients will then get the public address too.
+- Behind NAT, set the public address with `-ip` and forward the ports. Add `-localnet` for local clients.

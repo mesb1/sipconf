@@ -100,10 +100,6 @@ func response(req *Message, src *net.UDPAddr, status, tag string, extra []string
 	return []byte(b.String())
 }
 
-func isLocal(ip net.IP) bool {
-	return ip.IsPrivate() || ip.IsLoopback() || ip.IsLinkLocalUnicast()
-}
-
 func localIP(dst *net.UDPAddr) string {
 	c, err := net.DialUDP("udp4", nil, &net.UDPAddr{IP: dst.IP, Port: dst.Port})
 	if err != nil {

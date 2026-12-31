@@ -187,12 +187,12 @@ func request(method, uri, branch string, d dialog, cseq int, extra []string, bod
 }
 
 func (s *Server) hostport(peer *net.UDPAddr) string {
-	ip, port := localIP(peer), s.conn.LocalAddr().(*net.UDPAddr).Port
+	ip, port := advertised(peer), s.conn.LocalAddr().(*net.UDPAddr).Port
 	if s.public != nil && !isTCP(peer) && !isLocal(peer.IP) {
-		ip, port = s.public.IP.String(), s.public.Port
-	}
-	if *pubIP != "" {
-		ip = *pubIP
+		port = s.public.Port
+		if *pubIP == "" {
+			ip = s.public.IP.String()
+		}
 	}
 	return net.JoinHostPort(ip, strconv.Itoa(port))
 }
@@ -269,12 +269,12 @@ func (s *Server) newCall(id, room string, peer *net.UDPAddr) (*Call, error) {
 }
 
 func (s *Server) sdp(c *Call, peer *net.UDPAddr, dtmf byte, pts ...byte) string {
-	ip, port := localIP(peer), c.rtp.LocalAddr().(*net.UDPAddr).Port
+	ip, port := advertised(peer), c.rtp.LocalAddr().(*net.UDPAddr).Port
 	if c.public != nil && !isLocal(peer.IP) {
-		ip, port = c.public.IP.String(), c.public.Port
-	}
-	if *pubIP != "" {
-		ip = *pubIP
+		port = c.public.Port
+		if *pubIP == "" {
+			ip = c.public.IP.String()
+		}
 	}
 	return buildSDP(ip, port, dtmf, pts...)
 }

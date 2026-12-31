@@ -20,6 +20,8 @@ var (
 	useSMS     = flag.Bool("sms", false, "SMS per ETSI ES 201 912 (protocol 1)")
 	authFile   = flag.String("auth", "", "login:password file; without it everyone is accepted")
 	roomList   = flag.String("rooms", "", "room numbers that cannot be registered: 100,200")
+	localNet   = flag.String("localnet", "", "local networks that must not get the -ip address: 192.168.1.0/24,10.8.0.0/24")
+	localAddr  = flag.String("local-ip", "", "address advertised to local networks (auto-detected by default)")
 	useTCP     = flag.Bool("tcp", false, "also accept SIP over TCP on the -listen address")
 	smsG722    = flag.Bool("sms-g722", false, "allow SMS over G.722 when the peer offers no G.711")
 	smsc       = flag.String("smsc", "9000", "SMS centre number")
@@ -46,6 +48,9 @@ func main() {
 		log.Fatal("SMS requires PCMU, PCMA or -sms-g722")
 	}
 	if err := loadTimezone(*timezone); err != nil {
+		log.Fatal(err)
+	}
+	if err := loadLocalNets(*localNet, *localAddr); err != nil {
 		log.Fatal(err)
 	}
 	if err := loadPins(*pinList); err != nil {
