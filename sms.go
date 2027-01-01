@@ -20,7 +20,12 @@ const (
 	smsNack = 0x96
 )
 
-type sms struct{ from, text string }
+type sms struct {
+	from, text      string
+	byPhone, report bool // submitted as SMS; is itself a failure report
+}
+
+var retryPause = time.Minute
 
 var location = time.Local
 
@@ -247,9 +252,13 @@ func (s *Server) smsReceive(c *Call, from string) {
 			status := "202 Accepted"
 			if !slices.Equal(f, previous) { // повтор не доставляем дважды
 				if isSMSUser(to) {
-					status = s.queueSMS(from, to, text)
+					status = s.enqueue(to, sms{from: from, text: text, byPhone: true})
 				} else if _, found := s.lookup(to); found {
-					go s.send(from, to, "text/plain;charset=UTF-8", text)
+					go func() {
+						if r := s.send(from, to, "text/plain;charset=UTF-8", text); !strings.HasPrefix(r, "20") {
+							s.reportFailure(to, sms{from: from, text: text, byPhone: true})
+						}
+					}()
 				} else {
 					status = "404 Not Found"
 				}
@@ -257,7 +266,7 @@ func (s *Server) smsReceive(c *Call, from string) {
 			log.Printf("SMS %s -> %s: %s", from, to, status)
 			// Вместо кода ошибки на телефоне принимаем SMS и отвечаем понятным текстом.
 			if !strings.HasPrefix(status, "20") && !slices.Equal(f, previous) &&
-				strings.HasPrefix(s.queueSMS(*smsc, from, failureText(to)), "20") {
+				strings.HasPrefix(s.enqueue(from, sms{from: *smsc, text: failureText(to), report: true}), "20") {
 				status = "202 Accepted"
 			}
 			if strings.HasPrefix(status, "20") {
@@ -271,18 +280,43 @@ func (s *Server) smsReceive(c *Call, from string) {
 	}
 }
 
-// queueSMS ставит сообщение в очередь (только в памяти).
+// queueSMS puts a message into the in-memory queue.
 func (s *Server) queueSMS(from, to, text string) string {
+	return s.enqueue(to, sms{from: from, text: text})
+}
+
+func (s *Server) enqueue(to string, m sms) string {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	if len(s.outbox[to]) >= 20 || len(text) > 2000 {
+	if len(s.outbox[to]) >= 20 || len(m.text) > 2000 {
 		return "480 Temporarily Unavailable"
 	}
-	s.outbox[to] = append(s.outbox[to], sms{from, text})
+	s.outbox[to] = append(s.outbox[to], m)
 	if len(s.outbox[to]) == 1 {
 		go s.deliver(to)
 	}
 	return "202 Accepted"
+}
+
+// reportFailure tells the sender the way the message was sent: SMS or SIP MESSAGE.
+func (s *Server) reportFailure(to string, m sms) {
+	if m.report { // never report a report
+		return
+	}
+	if m.byPhone || isSMSUser(m.from) {
+		status := s.enqueue(m.from, sms{from: *smsc, text: failureText(to), report: true})
+		log.Printf("failure report to %s queued as SMS: %s", m.from, status)
+		return
+	}
+	text := failureText(to) + "\n> " + m.text
+	for try := 1; try <= *smsTries; try++ { // the sender may be offline too
+		status := s.send(to, m.from, "text/plain;charset=UTF-8", text)
+		log.Printf("failure report %s -> %s: %s", to, m.from, status)
+		if strings.HasPrefix(status, "20") {
+			return
+		}
+		time.Sleep(retryPause)
+	}
 }
 
 func (s *Server) deliver(to string) {
@@ -298,13 +332,16 @@ func (s *Server) deliver(to string) {
 		s.mu.Unlock()
 		ok := s.deliverOne(to, msg)
 		tries++
-		if !ok && tries < 10 {
+		if !ok && tries < *smsTries {
 			log.Printf("SMS for %s not delivered yet (attempt %d)", to, tries)
-			time.Sleep(time.Minute)
+			time.Sleep(retryPause)
 			continue
 		}
 		log.Printf("SMS for %s: delivered=%v", to, ok)
 		tries = 0
+		if !ok {
+			go s.reportFailure(to, msg)
+		}
 		s.mu.Lock()
 		s.outbox[to] = s.outbox[to][1:]
 		empty := len(s.outbox[to]) == 0

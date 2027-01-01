@@ -15,6 +15,12 @@
     GOOS=linux   GOARCH=arm64 go build -o sipconf-arm64 .
     GOOS=darwin  GOARCH=arm64 go build -o sipconf-mac .
 
+## G.729
+    ./sipconf -g729
+
+G.729A, 8 кбит/с, без Annex B (VAD). Выключен по умолчанию, смешивается с другими кодеками. Заметно нагружает процессор.
+SMS и внутриполосный DTMF по G.729 не работают, используйте RFC 4733 или SIP INFO. Код кодека: `g729/` (MIT).
+
 ## STUN и G.722 (по умолчанию выключены)
     ./sipconf -g722
     ./sipconf -stun stun.l.google.com:19302
@@ -79,6 +85,7 @@ PIN передаётся открытым текстом и виден в спи
 - Получателям из `-sms-users` можно писать и из софтфона (SIP MESSAGE), даже без `-messages`.
 - Длинный текст приходит несколькими отдельными SMS. Очередь хранится в памяти и теряется при перезапуске.
 - SMS идёт по G.711. Для устройств, умеющих только G.722, есть `-sms-g722` (выключен по умолчанию).
+- Если SMS так и не доставлена, отправитель получает уведомление (SIP MESSAGE или SMS). Попытки настраиваются: `-sms-retries 10 -sms-retry-interval 1m` (значения по умолчанию).
 - Protocol 2 не поддерживается.
 - Время в SMS берётся по поясу сервера. Если сервер живёт в UTC, задайте `-timezone Europe/Moscow` или `-timezone +03:00`.
 - Если получатель не найден, отправитель получает SMS с объяснением. Язык: `-sms-lang en` (по умолчанию) или `ru`.
@@ -103,6 +110,8 @@ PIN передаётся открытым текстом и виден в спи
 - `-rtp-timeout`: через сколько без звука от участника завершить вызов, например при пропаже интернета (по умолчанию 5m, `0` — никогда). Для удержания без звука не меньше 30 минут. Если телефоны не шлют RTP при тишине (VAD), не делайте значение маленьким.
 
 ## Логи
+События звонков всегда выводятся с числом активных разговоров (личный звонок или непустая комната) и участников.
+
     ./sipconf -log-users -logfile sipconf.log
 
 - `-log-users`: подключение и отключение пользователей (регистрация): логин, IP, User-Agent и число зарегистрированных.
@@ -154,6 +163,12 @@ Cross-compilation:
     GOOS=windows GOARCH=amd64 go build -o sipconf.exe .
     GOOS=linux   GOARCH=arm64 go build -o sipconf-arm64 .
     GOOS=darwin  GOARCH=arm64 go build -o sipconf-mac .
+
+## G.729
+    ./sipconf -g729
+
+G.729A, 8 kbit/s, no Annex B (VAD). Off by default, mixes with the other codecs. Uses noticeably more CPU.
+SMS and in-band DTMF do not work over G.729; use RFC 4733 or SIP INFO. Codec source: `g729/` (MIT).
 
 ## STUN and G.722 (off by default)
     ./sipconf -g722
@@ -221,6 +236,7 @@ Numbers from `-pins` and the SMS centre number are reserved automatically.
 - Long texts arrive as several separate SMS. The queue is kept in memory and lost on restart.
 - If the recipient is not found, the sender gets an explanatory SMS.
 - SMS uses G.711. For devices that only do G.722 there is `-sms-g722` (off by default).
+- If an SMS cannot be delivered, the sender is notified (SIP MESSAGE or SMS). Attempts: `-sms-retries 10 -sms-retry-interval 1m` (defaults).
 - Protocol 2 is not supported.
 
 ## Server behind NAT
@@ -243,6 +259,8 @@ Durations are seconds (`90`) or have units: `10s`, `20m`, `30h`, `1h30m`.
 - `-rtp-timeout`: end a call after this long without audio from a participant, e.g. lost internet (default 5m, `0` = never). On hold without audio it is at least 30 minutes. Do not set it low if phones stop sending RTP during silence (VAD).
 
 ## Logs
+Call events always show the number of active calls (a private call or a non-empty room) and participants.
+
     ./sipconf -log-users -logfile sipconf.log
 
 - `-log-users`: users connecting and disconnecting (registration): login, IP, User-Agent and the number of registered users.

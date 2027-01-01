@@ -7,6 +7,8 @@ import (
 	"fmt"
 	"log"
 	"net"
+	"sipconf/g729"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -25,9 +27,11 @@ type Call struct {
 	acked, latched      bool
 	rtp                 *net.UDPConn
 	remote              *net.UDPAddr
-	pt                  byte // 0 = PCMU, 8 = PCMA, 9 = G.722
+	pt                  byte // 0 = PCMU, 8 = PCMA, 9 = G.722, 18 = G.729
 	queue               []int16
 	enc, dec            *g722
+	enc729              *g729.Encoder // used only by the mixer
+	dec729              *g729.Decoder
 	prev                int16        // для интерполяции G.711
 	public              *net.UDPAddr // внешний адрес RTP-сокета (STUN)
 	dlg                 dialog       // для отправки BYE
@@ -77,8 +81,9 @@ func (s *Server) remove(id string) bool {
 	}
 	c.rtp.Close()
 	received, dropped := c.received, c.dropped
+	calls, participants := s.activity()
 	s.mu.Unlock()
-	log.Printf("[%s] %s left; RTP received %d, dropped %d", c.label(), c.user, received, dropped)
+	log.Printf("[%s] %s left; RTP received %d, dropped %d; active calls: %d, participants: %d", c.label(), c.user, received, dropped, calls, participants)
 	if c.peer != "" {
 		s.hangup(c.peer)
 	}
@@ -131,6 +136,38 @@ func listenRTP() (*net.UDPConn, error) {
 	return nil, errors.New("no free RTP ports")
 }
 
+// decode729 handles 10-byte frames; a trailing 2-byte SID frame is ignored.
+func (c *Call) decode729(data []byte) {
+	if c.dec729 == nil {
+		c.dec729 = g729.NewDecoder()
+	}
+	var pcm [80]int16
+	for ; len(data) >= 10; data = data[10:] {
+		if c.dec729.DecodeFrame(data[:10], pcm[:]) != nil {
+			return
+		}
+		for _, v := range pcm { // 8 -> 16 kHz
+			c.queue = append(c.queue, int16((int(c.prev)+int(v))/2), v)
+			c.prev = v
+		}
+	}
+}
+
+// send729 encodes 20 ms (two frames) and sends the packet; runs outside the server lock.
+func send729(enc *g729.Encoder, rtp *net.UDPConn, dst *net.UDPAddr, header []byte, pcm [frame]int16) {
+	var narrow [160]int16
+	for i := range narrow {
+		narrow[i] = int16((int(pcm[2*i]) + int(pcm[2*i+1])) / 2)
+	}
+	pkt := append(header, make([]byte, 20)...)
+	for i := 0; i < 2; i++ {
+		if enc.EncodeFrame(narrow[80*i:80*(i+1)], pkt[12+10*i:22+10*i]) != nil {
+			return
+		}
+	}
+	rtp.WriteToUDP(pkt, dst)
+}
+
 // decodeByte добавляет в очередь два отсчёта 16 кГц.
 func (c *Call) decodeByte(b byte) {
 	if c.pt == 9 {
@@ -153,6 +190,9 @@ func codecs(wide bool) (list []byte) {
 	}
 	if *usePCMA {
 		list = append(list, 8)
+	}
+	if wide && *useG729 {
+		list = append(list, 18)
 	}
 	if !wide && *smsG722 { // SMS: G.711 preferred, G.722 last
 		list = append(list, 9)
@@ -185,7 +225,7 @@ func parseSDP(sdp string, wide bool) (*net.UDPAddr, byte, bool) {
 				if x == "9" && !wide && *smsG722 {
 					fallback = true
 				}
-				if (x == "0" && *usePCMU || x == "8" && *usePCMA) && !found {
+				if (x == "0" && *usePCMU || x == "8" && *usePCMA || x == "18" && *useG729 && wide) && !found {
 					n, _ := strconv.Atoi(x)
 					pt, found = byte(n), true
 				}
@@ -201,11 +241,14 @@ func parseSDP(sdp string, wide bool) (*net.UDPAddr, byte, bool) {
 }
 
 func buildSDP(ip string, port int, dtmf byte, pts ...byte) string {
-	names := map[byte]string{0: "PCMU", 8: "PCMA", 9: "G722"}
+	names := map[byte]string{0: "PCMU", 8: "PCMA", 9: "G722", 18: "G729"}
 	list, maps := "", ""
 	for _, pt := range pts {
 		list += fmt.Sprintf(" %d", pt)
 		maps += fmt.Sprintf("a=rtpmap:%d %s/8000\r\n", pt, names[pt])
+	}
+	if slices.Contains(pts, 18) {
+		maps += "a=fmtp:18 annexb=no\r\n"
 	}
 	if dtmf != 0 {
 		list += fmt.Sprintf(" %d", dtmf)
@@ -259,6 +302,10 @@ func (s *Server) receive(c *Call) {
 				s.relay(c, buf[start:end], binary.BigEndian.Uint32(buf[4:]), buf[1]&0x80 != 0)
 			}
 			if pt == c.pt { // DTMF и прочее пропускаем
+				if pt == 18 && c.modem == nil {
+					c.decode729(buf[start:end])
+					start = end
+				}
 				for _, b := range buf[start:end] {
 					if c.modem != nil && pt == 9 {
 						x, y := c.dec.decode(b)
@@ -286,6 +333,7 @@ func (s *Server) mix() {
 		time.Sleep(time.Until(next))
 
 		var stale []string
+		var jobs []func()
 		s.mu.Lock()
 		sums := map[string]*[frame]int32{}
 		own := map[*Call][]int16{}
@@ -325,6 +373,18 @@ func (s *Server) mix() {
 				pcm[i] = int16(max(-32768, min(32767, v)))
 			}
 			c.tone = c.tone[min(frame, len(c.tone)):]
+			if c.pt == 18 && c.modem == nil {
+				if c.enc729 == nil {
+					c.enc729 = g729.NewEncoder()
+				}
+				enc, rtp, dst, header, audio := c.enc729, c.rtp, c.remote, append([]byte(nil), pkt[:12]...), pcm
+				if !time.Now().Before(c.evUntil) { // no audio during a DTMF event
+					jobs = append(jobs, func() { send729(enc, rtp, dst, header, audio) })
+					c.seq++
+				}
+				c.ts += payload
+				continue
+			}
 			for i := 0; c.modem != nil && i < payload; i++ {
 				v := c.modem.next()
 				if c.pt == 9 { // 8 -> 16 kHz
@@ -351,6 +411,15 @@ func (s *Server) mix() {
 			c.rtp.WriteToUDP(pkt, c.remote)
 		}
 		s.mu.Unlock()
+		var wg sync.WaitGroup // G.729 is costly: encode in parallel on all cores
+		for _, job := range jobs {
+			wg.Add(1)
+			go func() {
+				defer wg.Done()
+				job()
+			}()
+		}
+		wg.Wait()
 		for _, id := range stale {
 			s.hangup(id)
 		}

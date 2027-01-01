@@ -33,12 +33,15 @@ var (
 	smsc        = flag.String("smsc", "9000", "SMS centre number")
 	timezone    = flag.String("timezone", "", "SMS time zone: Europe/Berlin or +03:00 (server zone by default)")
 	smsLang     = flag.String("sms-lang", "en", "language of the \"not delivered\" SMS: en or ru")
+	smsTries    = flag.Int("sms-retries", 10, "delivery attempts for an SMS before the sender is told it failed")
+	smsPause    = flag.String("sms-retry-interval", "1m", "pause between SMS delivery attempts: 30s, 1m, 1h")
 	smsUsers    = flag.String("sms-users", "", "logins that receive messages as SMS (comma-separated)")
 )
 
 var (
 	stunSrv    = flag.String("stun", "", "STUN server host:port for internet clients (off by default)")
 	useG722    = flag.Bool("g722", false, "enable G.722 (16 kHz)")
+	useG729    = flag.Bool("g729", false, "enable G.729A (8 kbit/s)")
 	usePCMU    = flag.Bool("pcmu", true, "enable G.711 µ-law")
 	usePCMA    = flag.Bool("pcma", true, "enable G.711 A-law")
 	defaultPin = flag.String("pin", "", "common PIN for rooms not listed in -pins")
@@ -50,7 +53,7 @@ func main() {
 	if err := setupLog(*logFile); err != nil {
 		log.Fatal(err)
 	}
-	if !*usePCMU && !*usePCMA && !*useG722 {
+	if !*usePCMU && !*usePCMA && !*useG722 && !*useG729 {
 		log.Fatal("all codecs are disabled")
 	}
 	if *useSMS && !*usePCMU && !*usePCMA && !*smsG722 {
@@ -64,6 +67,11 @@ func main() {
 	}
 	if err := loadLimits(*maxCallFlag, *userCall, *regFlag, *rtpFlag); err != nil {
 		log.Fatal(err)
+	}
+	if d, err := duration(*smsPause); err != nil || d <= 0 || *smsTries < 1 {
+		log.Fatal("bad -sms-retries or -sms-retry-interval")
+	} else {
+		retryPause = d
 	}
 	if err := loadPins(*pinList); err != nil {
 		log.Fatal(err)

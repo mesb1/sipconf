@@ -465,7 +465,14 @@ func (s *Server) invite(m *Message, src *net.UDPAddr) {
 	}
 	c.user = from
 	s.answer(c, m, src, remote, pt)
-	log.Printf("[%s] %s joined (%s)", c.label(), from, addrName(src))
+	if c.modem == nil {
+		s.mu.Lock()
+		calls, participants := s.activity()
+		s.mu.Unlock()
+		log.Printf("[%s] %s joined (%s); active calls: %d, participants: %d", c.label(), from, addrName(src), calls, participants)
+	} else {
+		log.Printf("[%s] %s joined (%s)", c.label(), from, addrName(src))
+	}
 	if isSMS {
 		go s.smsReceive(c, from)
 	}
@@ -511,6 +518,10 @@ func (s *Server) connect(m *Message, src *net.UDPAddr, to, from string, remote *
 	alive := s.calls[b.id] == b
 	s.mu.Unlock()
 	s.answer(a, m, src, remote, pt)
+	s.mu.Lock()
+	calls, participants := s.activity()
+	s.mu.Unlock()
+	log.Printf("call started: %s (%s) -> %s; active calls: %d, participants: %d", from, addrName(src), to, calls, participants)
 	if !alive { // вызываемый уже положил трубку
 		s.hangup(a.id)
 	}

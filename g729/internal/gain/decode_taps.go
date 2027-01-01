@@ -1,0 +1,177 @@
+package gain
+
+// GainDecodeFullTaps captures the unsaturated 32-bit intermediates of
+// the gain decoder. It is returned by DecodeWithFullTaps, which the
+// encoder's quality-decode path uses to rebuild the excitation, and which
+// diagnostic tests use for corpus localization.
+//
+// Field Q-formats and references (ITU-T G.729 §3.9 / §4.1.6):
+//
+//   - Predicted        Q10 dB — Ê(m) per eq. (69), int32 to avoid
+//     intermediate Word16 saturation before g_c reconstruction.
+//   - EcBarDbQ10       Q10 dB — E̅_c = 10·log10(Σc²/40) per eq. (66)
+//   - LogGainDbQ10     Q10 dB — Ê(m) − E̅_c, the log-gain target
+//   - Log2GcQ10        Q10 in log2 units — LogGainDbQ10 / (20·log10 2)
+//   - Gc0Q14Unsat      g_c0 = 2^Log2Gc, expressed at Q14 as int32
+//     WITHOUT clamping to int16. This is the "natural" predicted-gain
+//     magnitude before the codebook-correction multiply.
+//   - Gc0MantQ14       fractional Pow2 mantissa of g_c0 at Q14, before
+//     applying the binary exponent.
+//   - GammaCQ13        γ̂_c at Q13 from the conjugate-structure VQ
+//   - ProdUnsat        γ̂_c · g_c0 ≫ 15  at Q12, int32 WITHOUT clamp
+//   - GpQ14Final       g_p Q14 (post-VQ; matches Decode return)
+//   - GcQ12Final       g_c Q12 saturated to int16, retained only for
+//     back-compat with earlier diagnostic numbers.
+//   - GcMantQ14        g_c mantissa Q14 ∈ [16384, 32767] (or 0 on
+//     zero-energy guard). Matches Decode's new return per REF-1 §2.
+//   - GcExp            g_c binary exponent (int8). Linear g_c =
+//     GcMantQ14 · 2^(GcExp - 14).
+//   - PastErrorsBefore gain MA predictor FIFO before the subframe update.
+//   - PastErrorsAfter  gain MA predictor FIFO after the subframe update.
+//   - UCurrent         current predictor update U(m), Q10 dB.
+//   - ZeroEnergyGuard  true when the Σc²==0 short-circuit fired
+type GainDecodeFullTaps struct {
+	Predicted        int32
+	EcBarDbQ10       int32
+	LogGainDbQ10     int32
+	Log2GcQ10        int32
+	Gc0Q14Unsat      int32
+	Gc0MantQ14       int16
+	GammaCQ13        int32
+	ProdUnsat        int32
+	GpQ14Final       int16
+	GcQ12Final       int16
+	GcMantQ14        int16
+	GcExp            int8
+	PastErrorsBefore [4]int16
+	PastErrorsAfter  [4]int16
+	UCurrent         int16
+	ZeroEnergyGuard  bool
+}
+
+// DecodeWithFullTaps mirrors (*Decoder).Decode (decode.go) line-for-line
+// but additionally returns the unsaturated 32-bit intermediates required
+// by the encoder quality-decode path and diagnostics. The MA-predictor
+// FIFO is updated identically to Decode so that the per-subframe state
+// evolves the same way and the returned (GpQ14Final, GcQ12Final) match
+// what Decode would have produced on the same input.
+//
+// This is a one-for-one substitute for Decode in the taps pathway. Do NOT
+// call both Decode and DecodeWithFullTaps on the same subframe — the
+// predictor would be double-advanced.
+func (d *Decoder) DecodeWithFullTaps(idx Indices, c *[40]int16) GainDecodeFullTaps {
+	var out GainDecodeFullTaps
+
+	if !d.initialized {
+		for i := range d.pastErrors {
+			d.pastErrors[i] = pastErrorsDefault
+		}
+		d.initialized = true
+	}
+	out.PastErrorsBefore = d.pastErrors
+
+	ecEnergy := fixedCodebookEnergy(c)
+
+	if ecEnergy <= 0 {
+		gp, gammaC := decodeVQ(idx)
+		out.ZeroEnergyGuard = true
+		out.Predicted = d.predictedLogGain()
+		out.GammaCQ13 = gammaC
+		out.GpQ14Final = gp
+		out.GcQ12Final = 0
+		out.GcMantQ14 = 0
+		out.GcExp = 0
+		out.UCurrent = pastErrorsDefault
+		d.pastErrors[3] = d.pastErrors[2]
+		d.pastErrors[2] = d.pastErrors[1]
+		d.pastErrors[1] = d.pastErrors[0]
+		d.pastErrors[0] = pastErrorsDefault
+		out.PastErrorsAfter = d.pastErrors
+		return out
+	}
+
+	predicted := d.predictedLogGain()
+	out.Predicted = predicted
+
+	ecLog2Q15 := fixedCodebookEnergyLog2Q15(ecEnergy, 26)
+	ecBarDbQ10 := energyDbFromLog2Q15Rounded(ecLog2Q15) - int32(tenLog10_40ReferenceQ10)
+	out.EcBarDbQ10 = ecBarDbQ10
+
+	logGainDbQ10 := logGainDbQ10FromEnergyQ24(&d.pastErrors, ecEnergy)
+	out.LogGainDbQ10 = logGainDbQ10
+	log2GcQ15 := logGainToLog2Q15(logGainDbQ10)
+	log2GcQ10 := log2GcQ15 >> 5
+	out.Log2GcQ10 = log2GcQ10
+
+	intPart := log2GcQ15 >> 15
+	fracQ15 := log2GcQ15 - (intPart << 15)
+	gc0MantQ14 := pow2FracQ14FromQ15(fracQ15)
+	out.Gc0MantQ14 = gc0MantQ14
+
+	gc0Unsat64 := int64(gc0MantQ14)
+	if intPart >= 0 {
+		if intPart >= 31 {
+			gc0Unsat64 = int64(int32(0x7FFFFFFF))
+		} else {
+			gc0Unsat64 <<= uint(intPart)
+		}
+	} else {
+		shift := -intPart
+		if shift >= 63 {
+			gc0Unsat64 = 0
+		} else {
+			gc0Unsat64 >>= uint(shift)
+		}
+	}
+	if gc0Unsat64 > int64(int32(0x7FFFFFFF)) {
+		gc0Unsat64 = int64(int32(0x7FFFFFFF))
+	}
+	out.Gc0Q14Unsat = int32(gc0Unsat64)
+
+	gp, gammaC := decodeVQ(idx)
+	out.GpQ14Final = gp
+	out.GammaCQ13 = gammaC
+
+	gainQ14 := quantizeFixedGainQ1(fixedGainQ14FromLog2Gamma(log2GcQ15, gammaC))
+	prod64 := gainQ14 >> 2
+	var prodUnsat int32
+	switch {
+	case prod64 > int64(int32(0x7FFFFFFF)):
+		prodUnsat = int32(0x7FFFFFFF)
+	case prod64 < int64(int32(-0x80000000)):
+		prodUnsat = int32(-0x80000000)
+	default:
+		prodUnsat = int32(prod64)
+	}
+	out.ProdUnsat = prodUnsat
+
+	prod := prodUnsat
+	if prod > 32767 {
+		prod = 32767
+	} else if prod < -32768 {
+		prod = -32768
+	}
+	out.GcQ12Final = int16(prod)
+
+	if gammaC <= 0 {
+		out.GcMantQ14 = 0
+		out.GcExp = 0
+	} else {
+		out.GcMantQ14, out.GcExp = splitGainQ14(gainQ14)
+	}
+
+	var uCurrent int16
+	if gammaC > 0 {
+		uCurrent = quantizedPredictionErrorQ10(gammaC)
+	} else {
+		uCurrent = pastErrorsDefault
+	}
+	out.UCurrent = uCurrent
+	d.pastErrors[3] = d.pastErrors[2]
+	d.pastErrors[2] = d.pastErrors[1]
+	d.pastErrors[1] = d.pastErrors[0]
+	d.pastErrors[0] = uCurrent
+	out.PastErrorsAfter = d.pastErrors
+
+	return out
+}
