@@ -58,6 +58,7 @@ type Server struct {
 	users   map[string]binding
 	pending map[string]chan *Message // ответы на наши запросы, по branch
 	ringing map[string]chan struct{} // входящие вызовы в ожидании ответа
+	dialing map[string][2]string     // private calls being set up: caller, callee
 	seen    map[string][]byte        // ответы на MESSAGE для повторов
 	outbox  map[string][]sms         // очередь SMS по получателям
 	public  *net.UDPAddr             // внешний SIP-адрес (STUN)

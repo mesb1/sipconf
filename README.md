@@ -109,6 +109,14 @@ PIN передаётся открытым текстом и виден в спи
 - `-reg-timeout`: сколько живёт регистрация без обновления (по умолчанию 1h).
 - `-rtp-timeout`: через сколько без звука от участника завершить вызов, например при пропаже интернета (по умолчанию 5m, `0` — никогда). Для удержания без звука не меньше 30 минут. Если телефоны не шлют RTP при тишине (VAD), не делайте значение маленьким.
 
+## Ограничения количества
+    ./sipconf -max-users 50 -max-calls 10 -calls-per-user 1,201:3,admin:0
+
+- `-max-users`: сколько логинов может быть зарегистрировано одновременно; лишним `503`. Участники без регистрации не считаются.
+- `-max-calls`: число одновременных разговоров (личный звонок или непустая комната); сверх лимита `503`. Присоединиться к идущей конференции можно.
+- `-calls-per-user`: число звонков на логин; первое число общее, `логин:N` задаёт свой лимит. Сверх лимита `486`.
+- `0` означает без ограничения (по умолчанию). SMS не считаются.
+
 ## Логи
 События звонков всегда выводятся с числом активных разговоров (личный звонок или непустая комната) и участников.
 
@@ -257,6 +265,14 @@ Durations are seconds (`90`) or have units: `10s`, `20m`, `30h`, `1h30m`.
 - `-user-max-call`: per-login limit replacing the common one; `0` means unlimited. In a private call the shorter limit applies.
 - `-reg-timeout`: how long a registration lives without refresh (default 1h).
 - `-rtp-timeout`: end a call after this long without audio from a participant, e.g. lost internet (default 5m, `0` = never). On hold without audio it is at least 30 minutes. Do not set it low if phones stop sending RTP during silence (VAD).
+
+## Quotas
+    ./sipconf -max-users 50 -max-calls 10 -calls-per-user 1,201:3,admin:0
+
+- `-max-users`: how many logins may be registered at once; extra ones get `503`. Callers who do not register are not counted.
+- `-max-calls`: simultaneous calls (a private call or a non-empty room); above it `503`. Joining a running conference is allowed.
+- `-calls-per-user`: calls per login; the bare number is common, `login:N` overrides it. Above it `486`.
+- `0` means unlimited (default). SMS sessions are not counted.
 
 ## Logs
 Call events always show the number of active calls (a private call or a non-empty room) and participants.

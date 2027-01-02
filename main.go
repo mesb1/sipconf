@@ -73,6 +73,9 @@ func main() {
 	} else {
 		retryPause = d
 	}
+	if err := loadQuotas(); err != nil {
+		log.Fatal(err)
+	}
 	if err := loadPins(*pinList); err != nil {
 		log.Fatal(err)
 	}
@@ -85,7 +88,7 @@ func main() {
 		log.Fatal(err)
 	}
 	s := &Server{conn: conn, calls: map[string]*Call{}, users: map[string]binding{}, pending: map[string]chan *Message{},
-		ringing: map[string]chan struct{}{}, seen: map[string][]byte{}, outbox: map[string][]sms{}}
+		ringing: map[string]chan struct{}{}, dialing: map[string][2]string{}, seen: map[string][]byte{}, outbox: map[string][]sms{}}
 	if *stunSrv != "" { // до запуска чтения из сокета
 		if s.public, err = stunQuery(conn, *stunSrv); err != nil {
 			log.Print(err)

@@ -104,6 +104,7 @@ func (s *Server) handle(m *Message, src *net.UDPAddr) {
 	case "CANCEL":
 		s.reply(m, src, "200 OK")
 		s.mu.Lock()
+		delete(s.dialing, id) // free the quota at once
 		if ch := s.ringing[id]; ch != nil {
 			close(ch)
 			delete(s.ringing, id)
@@ -156,6 +157,12 @@ func (s *Server) register(m *Message, src *net.UDPAddr) {
 	extra := []string{"Expires: " + strconv.Itoa(ttl)}
 	if user != "" && contact != "" {
 		s.mu.Lock()
+		if ttl > 0 && contact != "*" && s.usersFull(user) {
+			s.mu.Unlock()
+			log.Printf("registration of %q (%s) rejected: user limit %d", user, addrName(src), *maxUsers)
+			s.reply(m, src, "503 Service Unavailable", "Retry-After: 60")
+			return
+		}
 		if ttl <= 0 || contact == "*" {
 			s.dropUser(user, "unregistered")
 		} else {
@@ -431,8 +438,12 @@ func (s *Server) invite(m *Message, src *net.UDPAddr) {
 		return
 	}
 	if _, found := s.lookup(dialed); found && *allowCalls && !isSMS && dialed != from {
+		if !s.admit(m, src, from, dialed, "") {
+			return
+		}
 		cancel := make(chan struct{})
 		s.mu.Lock()
+		s.dialing[id] = [2]string{from, dialed}
 		s.ringing[id] = cancel
 		s.mu.Unlock()
 		go s.connect(m, src, dialed, from, remote, pt, cancel)
@@ -453,6 +464,9 @@ func (s *Server) invite(m *Message, src *net.UDPAddr) {
 	}
 	if isSMS {
 		room = "\x00sms" + id
+	}
+	if !isSMS && !s.admit(m, src, from, "", room) {
+		return
 	}
 	c, err := s.newCall(id, room, src)
 	if err != nil {
@@ -498,6 +512,9 @@ func (s *Server) connect(m *Message, src *net.UDPAddr, to, from string, remote *
 		}
 	}
 	if a == nil {
+		s.mu.Lock()
+		delete(s.dialing, id)
+		s.mu.Unlock()
 		if !waiting {
 			status = "487 Request Terminated"
 		}
@@ -519,6 +536,7 @@ func (s *Server) connect(m *Message, src *net.UDPAddr, to, from string, remote *
 	s.mu.Unlock()
 	s.answer(a, m, src, remote, pt)
 	s.mu.Lock()
+	delete(s.dialing, id)
 	calls, participants := s.activity()
 	s.mu.Unlock()
 	log.Printf("call started: %s (%s) -> %s; active calls: %d, participants: %d", from, addrName(src), to, calls, participants)
