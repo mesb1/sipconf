@@ -124,12 +124,30 @@ func reserved(user string) bool {
 	if _, ok := roomPins[room]; ok || *useSMS && room == *smsc {
 		return true
 	}
+	return listed(room)
+}
+
+// listed: the room is named in -rooms.
+func listed(room string) bool {
 	for _, r := range strings.Split(*roomList, ",") {
 		if r = strings.TrimSpace(r); r != "" && r == room {
 			return true
 		}
 	}
 	return false
+}
+
+// roomExists: with -rooms only the listed rooms and the -pins rooms can be entered.
+func roomExists(dialed string) bool {
+	if strings.TrimSpace(*roomList) == "" {
+		return true
+	}
+	dialed = unescape(dialed)
+	if len(roomPins) > 0 || *defaultPin != "" {
+		dialed, _, _ = strings.Cut(dialed, "*")
+	}
+	_, pinned := roomPins[dialed]
+	return pinned || listed(dialed)
 }
 
 // register: пароль не запрашиваем, принимается любой логин.
@@ -447,6 +465,11 @@ func (s *Server) invite(m *Message, src *net.UDPAddr) {
 		s.ringing[id] = cancel
 		s.mu.Unlock()
 		go s.connect(m, src, dialed, from, remote, pt, cancel)
+		return
+	}
+	if !isSMS && !roomExists(dialed) {
+		log.Printf("call from %s (%s) rejected: no such room or user %q", from, addrName(src), dialed)
+		s.reply(m, src, "404 Not Found")
 		return
 	}
 	room, deny := dialed, ""

@@ -74,7 +74,8 @@ PIN передаётся открытым текстом и виден в спи
 ### Зарезервированные комнаты
     ./sipconf -rooms 100,200
 
-Под этими номерами нельзя зарегистрироваться (`403 Forbidden`), поэтому они всегда остаются конференциями.
+Если список задан, конференции есть **только** под этими номерами (и номерами из `-pins`). Другой номер, не принадлежащий зарегистрированному пользователю, получает `404 Not Found`.
+Под номерами комнат нельзя зарегистрироваться (`403 Forbidden`).
 Номера из `-pins` и номер SMS-центра резервируются автоматически.
 
 ### SMS
@@ -232,7 +233,8 @@ If the dialled number matches a registered login it is a private call, otherwise
 ### Reserved rooms
     ./sipconf -rooms 100,200
 
-Nobody can register under these numbers (`403 Forbidden`), so they always remain conferences.
+When the list is set, **only** these numbers (and those in `-pins`) are conferences. Any other number that is not a registered user gets `404 Not Found`.
+Nobody can register under a room number (`403 Forbidden`).
 Numbers from `-pins` and the SMS centre number are reserved automatically.
 
 ### SMS

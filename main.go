@@ -19,7 +19,7 @@ var (
 	allowMsg    = flag.Bool("messages", false, "relay SIP MESSAGE between users")
 	useSMS      = flag.Bool("sms", false, "SMS per ETSI ES 201 912 (protocol 1)")
 	authFile    = flag.String("auth", "", "login:password file; without it everyone is accepted")
-	roomList    = flag.String("rooms", "", "room numbers that cannot be registered: 100,200")
+	roomList    = flag.String("rooms", "", "the only conference rooms, also closed for registration: 100,200 (empty = any number is a room)")
 	maxCallFlag = flag.String("max-call", "0", "maximum call duration: 90, 10s, 20m, 2h (0 = unlimited)")
 	userCall    = flag.String("user-max-call", "", "per-login limits overriding -max-call: 201:10m,202:2h (0 = unlimited)")
 	regFlag     = flag.String("reg-timeout", "1h", "maximum registration lifetime without refresh")
